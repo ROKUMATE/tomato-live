@@ -45,12 +45,28 @@ func TestEverybodyAtOnce(t *testing.T) {
 	}
 	riders := w.newCrowd()
 	riders.ignore, riders.lastGasp = 0.12, 0.12
-	riders.ridesFor = time.Second // slow enough to use up all 200 slots
+	riders.ridesFor = 300 * time.Millisecond
+	// 285 orders need a rider and there are 200 slots, so without deliveries some
+	// order must find nobody free.
+	riders.departure = make(chan struct{})
 	stopMonitor := w.monitor()
 	w.start()
 	riders.ride(places)
 
 	began := time.Now()
+	go func() {
+		defer close(riders.departure)
+		const query = `SELECT count(*) FROM order_events WHERE type = 'no_rider_available'`
+		for deadline := began.Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			var n int
+			if err := w.pool.QueryRow(context.Background(), query).Scan(&n); err != nil {
+				t.Errorf("look for waiting orders: %v", err)
+			}
+			if n > 0 {
+				return
+			}
+		}
+	}()
 	cancelling := make(chan int)
 	go func() {
 		done := 0
