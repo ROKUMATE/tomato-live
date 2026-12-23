@@ -1,0 +1,81 @@
+package config
+
+import (
+	"log/slog"
+	"strings"
+	"testing"
+	"time"
+)
+
+func env(overrides map[string]string) func(string) string {
+	vars := map[string]string{
+		"DATABASE_URL": "postgres://u:p@localhost:5432/tomato",
+		"REDIS_URL":    "redis://localhost:6379/0",
+		"JWT_SECRET":   strings.Repeat("k", 32),
+	}
+	for k, v := range overrides {
+		vars[k] = v
+	}
+	return func(name string) string { return vars[name] }
+}
+
+func TestLoadDefaults(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.HTTPAddr != ":8080" || c.LogLevel != slog.LevelInfo || c.ShutdownTimeout != 15*time.Second {
+		t.Errorf("unexpected defaults: %+v", c)
+	}
+}
+
+func TestLoadReportsEveryMissingSettingAtOnce(t *testing.T) {
+	_, err := Load(func(string) string { return "" })
+	if err == nil {
+		t.Fatal("an empty environment was accepted")
+	}
+	for _, name := range []string{"DATABASE_URL is required", "REDIS_URL is required", "JWT_SECRET is required"} {
+		if !strings.Contains(err.Error(), name) {
+			t.Errorf("message does not say %q:\n%v", name, err)
+		}
+	}
+}
+
+func TestLoadRejectsBadValues(t *testing.T) {
+	tests := []struct {
+		name string
+		env  map[string]string
+		want string
+	}{
+		{"short jwt secret", map[string]string{"JWT_SECRET": "short"}, "JWT_SECRET must be at least 32"},
+		{"wrong database scheme", map[string]string{"DATABASE_URL": "mysql://u:p@h/db"}, "DATABASE_URL must be a URL"},
+		{"redis without scheme", map[string]string{"REDIS_URL": "localhost:6379"}, "REDIS_URL must be a URL"},
+		{"log level", map[string]string{"LOG_LEVEL": "loud"}, "LOG_LEVEL must be"},
+		{"shutdown timeout", map[string]string{"SHUTDOWN_TIMEOUT": "15"}, "SHUTDOWN_TIMEOUT must be"},
+		{"admin email alone", map[string]string{"ADMIN_EMAIL": "ops@example.com"}, "must be set together"},
+		{"weak admin password", map[string]string{"ADMIN_EMAIL": "ops@example.com", "ADMIN_PASSWORD": "short"}, "ADMIN_PASSWORD must be"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := Load(env(tt.env))
+			if err == nil || !strings.Contains(err.Error(), tt.want) {
+				t.Errorf("got %v, want a message containing %q", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoadNeverPrintsSecrets(t *testing.T) {
+	_, err := Load(env(map[string]string{
+		"DATABASE_URL":   "postgres://u:hunter2-db@local host/db",
+		"JWT_SECRET":     "hunter2-jwt",
+		"ADMIN_EMAIL":    "ops@example.com",
+		"ADMIN_PASSWORD": "hunter2-ad",
+	}))
+	if err == nil {
+		t.Fatal("bad values were accepted")
+	}
+	if strings.Contains(err.Error(), "hunter2") {
+		t.Errorf("the message leaks a secret:\n%v", err)
+	}
+}

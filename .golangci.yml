@@ -1,0 +1,24 @@
+version: "2"
+run:
+  build-tags: [contract]
+linters:
+  enable:
+    - bodyclose
+    - errorlint
+    - gosec
+    - misspell
+    - noctx
+    - nolintlint
+    - rowserrcheck
+    - sqlclosecheck
+    - unconvert
+  exclusions:
+    presets: [std-error-handling]
+    rules:
+      - path: _test\.go
+        text: G101 # made-up credentials in tests
+formatters:
+  enable: [gofmt, goimports]
+  settings:
+    goimports:
+      local-prefixes: [github.com/ROKUMATE/tomato-live]
