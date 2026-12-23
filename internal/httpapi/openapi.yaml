@@ -342,6 +342,8 @@ paths:
       operationId: mockPay
       summary: Pay for an order with the mock provider
       description: |
+        A 404 unless the server runs with `MOCK_PAYMENTS=true`, because nobody pays any money here.
+
         For the order's customer, or an admin. Signs a `payment.succeeded` event and sends it to the
         webhook over HTTP. Paying twice sends the same event, so the second time is a duplicate.
       security: [{bearerAuth: []}]

@@ -238,7 +238,7 @@ Correctly signed events of any other type get 200 and do nothing.
 Test vector, secret `whsec_aiopen_r2_test`, `t=1700000000`, body `{"id":"evt_1"}`:
 `af1e9a103aaecca2c6f22e35b3ef60bc020b9dd3dbb4607e07de5c0fe2a598e6`
 
-`POST /api/payments/mock/pay {"order_id"}` plays the provider for the demo: it signs a real event and sends it to our own webhook over HTTP.
+`POST /api/payments/mock/pay {"order_id"}` plays the provider for the demo: it signs a real event and sends it to our own webhook over HTTP. It lets customers pay without money, so the route exists only with `MOCK_PAYMENTS=true`: off by default, on in `.env.example`.
 
 ## 10. AI support
 
