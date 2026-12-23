@@ -30,7 +30,7 @@ Working:
 - **Cancelling and accepting leave the dispatch job** for the worker to delete, as section 7 step A says.
 - **Waiting orders retry on the next whole second (changed ARCHITECTURE section 7, step B.5; the user's choice).** With "+1s" each one kept its own phase, so `ORDER BY ready_at` had nothing to compare and a newer order could take the slot an older one was waiting for. `TestLongestWaitingOrderGoesFirst`.
 - **The search goes on past 50 riders while it sees only seeded ones** (section 6). `TestCandidatesBehindACrowd`.
-- **Refused beats seeded:** a rider who declined or missed this order ranks after a seeded rider who has not had it. Section 7 says to skip them while anyone else is available.
+- **Seeded beats refused:** a rider who declined or missed this order ranks after a seeded rider who has not had it. Section 7 says to skip them while anyone else is available.
 - **`no_rider_available` once per waiting spell** is decided by a query, from the last offer's time. No extra column.
 - **`rider:{id}` has no hash until the first real ping.** M5 must handle an assigned rider without one: seeded riders can accept without ever pinging.
 - **Pings need the role rider or admin**, not only the right id, or a customer could appear on the map under their own id.
