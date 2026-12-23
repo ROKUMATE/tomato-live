@@ -28,7 +28,7 @@ func TestLoadDefaults(t *testing.T) {
 	if c.HTTPAddr != ":8080" || c.LogLevel != slog.LevelInfo || c.ShutdownTimeout != 15*time.Second {
 		t.Errorf("unexpected defaults: %+v", c)
 	}
-	if c.DBMaxConns != 30 || c.EvalMode || !c.AutoAcceptOnPayment {
+	if c.DBMaxConns != 30 || c.EvalMode || c.MockPayments || !c.AutoAcceptOnPayment {
 		t.Errorf("unexpected defaults: %+v", c)
 	}
 }
@@ -57,6 +57,7 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		{"log level", map[string]string{"LOG_LEVEL": "loud"}, "LOG_LEVEL must be"},
 		{"pool size", map[string]string{"DB_MAX_CONNS": "0"}, "DB_MAX_CONNS must be"},
 		{"eval mode", map[string]string{"EVAL_MODE": "maybe"}, "EVAL_MODE must be"},
+		{"mock payments", map[string]string{"MOCK_PAYMENTS": "maybe"}, "MOCK_PAYMENTS must be"},
 		{"shutdown timeout", map[string]string{"SHUTDOWN_TIMEOUT": "15"}, "SHUTDOWN_TIMEOUT must be"},
 		{"admin email alone", map[string]string{"ADMIN_EMAIL": "ops@example.com"}, "must be set together"},
 		{"weak admin password", map[string]string{"ADMIN_EMAIL": "ops@example.com", "ADMIN_PASSWORD": "short"}, "ADMIN_PASSWORD must be"},

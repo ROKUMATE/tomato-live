@@ -19,6 +19,9 @@ type Deps struct {
 	Auth     *auth.Service
 	Orders   *orders.Service
 	Payments *payments.Service
+	// MockPayments adds the route of the mock payment provider, which lets
+	// customers pay without money.
+	MockPayments bool
 	// Eval is nil outside EVAL_MODE, and then its route does not exist.
 	Eval *evalhooks.Service
 	// Ready lists the dependencies /readyz checks.
@@ -48,7 +51,9 @@ func NewRouter(d Deps) *chi.Mux {
 		r.Group(func(r chi.Router) {
 			r.Use(d.Auth.Tokens().Authenticate)
 			d.Orders.Routes(r)
-			r.Post("/payments/mock/pay", d.Payments.MockPay)
+			if d.MockPayments {
+				r.Post("/payments/mock/pay", d.Payments.MockPay)
+			}
 		})
 	})
 	return r

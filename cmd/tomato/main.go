@@ -88,10 +88,14 @@ func serve(ctx context.Context) error {
 			AutoAccept: cfg.AutoAcceptOnPayment,
 			WebhookURL: localURL(ln) + "/api/payments/webhook",
 		}, clock.System),
+		MockPayments: cfg.MockPayments,
 		Ready: []httpapi.Dependency{
 			{Name: "postgres", Ping: pool.Ping},
 			{Name: "redis", Ping: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
 		},
+	}
+	if cfg.MockPayments {
+		slog.Warn("MOCK_PAYMENTS is on: customers can pay for their orders without money")
 	}
 	if cfg.EvalMode {
 		slog.Warn("EVAL_MODE is on: anyone can create accounts at /api/eval/actors, and clients set prices")
