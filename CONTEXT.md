@@ -4,37 +4,42 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Step 1 (foundation) is built on branch `step-1-foundation`. There is no order, payment, rider, dispatch, tracking or support logic yet: those packages hold only a `doc.go`.
+Steps 1 (foundation) and 2 (orders, payments, eval actors) are built. Step 2 is on branch `step-2-orders-payments`. Rider locations, dispatch, tracking and support don't exist yet: those packages hold only a `doc.go`.
 
 Working:
-- `tomato serve` and `tomato migrate [up|down|status]`; dev stack with `make dev`.
-- The whole schema of ARCHITECTURE section 4, in `db/migrations/00001_init.sql`.
-- Register, login, 24h JWTs, and the guards `Authenticate`, `RequireRole`, `RequireSelf`, `RequireOwner` in `internal/auth`.
-- The error envelope (`internal/httpapi/respond`), request ids, JSON logs, panic recovery, `/healthz`, `/readyz`, `/docs`, graceful shutdown.
-- CI: lint, sqlc check, tests with `-race`, build, and a smoke test of `make dev`.
+- Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
+- **Orders** (`internal/orders`): idempotent create, reads, lists, restaurants with menus. `orders.Transition` is the only code that changes a status. READY writes a `dispatch_jobs` row, which nothing consumes yet.
+- **Payments** (`internal/payments`): signed webhook, and a mock provider that calls it over HTTP.
+- **Eval actors** (`internal/evalhooks`), only with `EVAL_MODE=true`. `STEP 3 HOOK` marks where to seed rider locations.
+- CI: lint, sqlc check, tests with `-race`, build, `make dev`, and `make contract FINISHED_ONLY=1`.
 
-`make race` and `make sim` exit non-zero until they have something to run. `make contract` stays red until every brief requirement has a behaviour test. CI runs none of the three yet.
+`make contract` without that flag stays red until every brief requirement has a behaviour test. `make race` and `make sim` still exit non-zero: there is nothing to run.
 
 ## Decisions
 
-- **Register body.** `role`, `name`, `email`, `password`. Restaurants must send `location {lat, lng}`, because orders copy their pickup point from it. Optional: `prep_minutes` (15), rider `capacity` (2, at most 10).
-- **Admins** come from `ADMIN_EMAIL` and `ADMIN_PASSWORD`, applied at every start. Signup with `role: admin` is a 403. An email that belongs to a non-admin stops the server from starting.
-- **`RequireRole` does not imply admin.** List `auth.Admin` where admins may act. `RequireOwner` and `RequireSelf` do let admins through.
-- **Migrations** run as a one-shot compose service before the app, not inside `serve`.
-- **Added to the section 3 layout:** `internal/httpapi/respond` (so modules can write errors without importing the router), `internal/platform/pg/dbgen` (sqlc output), `internal/platform/{logging,reqid}`, `internal/testkit`.
-- **`payment_status`** is `PENDING`, `PAID` or `REFUND_DUE`. Section 4 doesn't list the values.
-- **413 `BODY_TOO_LARGE`** exists besides the codes in section 12.
-- **Tests** each get their own migrated database. Redis is shared, so use keys unique to the test.
+- **Webhook lock order (changed ARCHITECTURE section 9).** The order is locked before the payment event is inserted. The insert's foreign key takes KEY SHARE on the order, so with the old sequence two events for one order each held KEY SHARE and waited for the other's FOR UPDATE: a deadlock, and a 500. `TestTwoEventsPerOrderInParallelDoNotDeadlock` failed with 40P01 on the old sequence. The same trap waits for anything that inserts an offer, event or job before locking its order.
+- **Order of checks on a status change:** not yours 403, then impossible move 409, then wrong role 403, then unpaid 409.
+- **Request hash** covers the whole JSON body, even fields we ignore, but not spacing or key order. A replay is looked up before pricing, so a menu change can't break a retry.
+- **Default menu price** is that of the menu's first dish. An item given by name takes the client's price in EVAL_MODE, and the menu's otherwise.
+- **An address sent as text** is ignored and the stored one is used (the user's choice). With neither, 400.
+- **Menus** come from an optional `menu` at registration (the user's choice). The server numbers the dishes `m1`, `m2`…
+- **Cancelling leaves the dispatch job** for the worker to delete, as section 7 step A says.
+- **Mock payments** use event id `evt_mock_<order id>`, so paying twice is a replay.
+- **Lists** use `limit` and an opaque `cursor`, and need a token.
+- **Register:** restaurants must send `location`. Admins come only from `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
+- **`RequireRole` does not imply admin**; `RequireOwner` and `RequireSelf` let admins through.
+- **Pools:** `DB_MAX_CONNS` is 30; compose Postgres allows 200 connections. Tests need a server that allows about 300 (the containers allow 500).
+- **Packages beyond the section 3 layout:** `httpapi/respond`, `httpapi/page`, `menu`, `platform/{money,geo,logging,reqid,pg/dbgen}`, `testkit`.
 
 ## Known gaps
 
-- Tokens can't be revoked, and a token outlives its user if the database is wiped.
-- No rate limit on login or register yet (bonus feature, section 11).
-- No real route needs a token yet, so the 401 and 403 tests use test-only routes behind the real middleware.
-- Section 5 falls back to "the customer's seeded address", but section 4 has no column for one. Needs a migration in the orders or eval-hooks step.
-- Section 9 inserts the payment event before it looks up the order. With the foreign key, an unknown order fails that insert with SQLSTATE 23503: map it to 404.
+- PICKED_UP and DELIVERED are tested in process with a rider assigned in the database. Over HTTP they need dispatch, so their contract test belongs to M4.
+- `promised_at` is never set. The ETA step needs to decide it, and "why is it late?" depends on it.
+- Menus can't be changed after registration.
+- Mock pay is always on, so any customer can pay for their order for free. Fine for the demo, wrong for a real service.
+- Tokens can't be revoked. No rate limits yet (section 11).
 - The server has a 30s write timeout. The SSE route must clear it with `http.NewResponseController(w).SetWriteDeadline(time.Time{})`.
 
 ## What's next
 
-Step 2: orders (M2) and payments (M6). State machine, idempotent create, signed webhook, and the `dispatch_jobs` insert in the READY transaction. Decide there how sqlc maps `numeric` for `orders.total`; it is `pgtype.Numeric` now.
+Step 3: rider locations (M3) and dispatch (M4). The ping script, offline detection, the worker of section 7, the offers endpoints, seeding at `STEP 3 HOOK`, and the real race suite in `test/race`. `offerOnce` in `internal/httpapi/orders_test.go` is a stand-in for the worker: replace it.

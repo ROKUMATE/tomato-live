@@ -43,8 +43,8 @@ lint: $(GOLANGCI_LINT) ## golangci-lint, and no now() in SQL
 	$(GOLANGCI_LINT) run ./...
 	@if grep -rniE '\bnow\(\)|current_timestamp' db --include='*.sql'; then echo "lint: use clock_timestamp() instead"; exit 1; fi
 
-contract: ## Black-box tests against BASE_URL
-	BASE_URL=$(BASE_URL) go test -tags contract -count=1 -v ./test/contract/...
+contract: ## Black-box tests against BASE_URL (FINISHED_ONLY=1 skips unbuilt requirements)
+	BASE_URL=$(BASE_URL) FINISHED_ONLY=$(FINISHED_ONLY) go test -tags contract -count=1 -v ./test/contract/...
 
 sim: ## Simulator against BASE_URL
 	BASE_URL=$(BASE_URL) go run ./cmd/sim

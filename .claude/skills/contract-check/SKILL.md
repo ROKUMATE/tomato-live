@@ -11,7 +11,9 @@ Checks a running server the way the judges will: over HTTP only.
 
 1. Pick the target. `BASE_URL` defaults to `http://localhost:8080`. If the user names a deployment, use that.
 2. Check it is up: `curl -fsS "$BASE_URL/readyz"`. If it isn't, and the target is localhost, run `make dev`. If it still isn't, stop and say so. Don't report results for a server you couldn't reach.
-3. Run `make contract BASE_URL=<target>` and keep the full output.
+   Check that it is ours: `/healthz` must answer `{"status":"ok"}`. Something else may be on port 8080; then use `APP_PORT=18080 make dev`.
+   The target needs `EVAL_MODE=true`, and `WEBHOOK_SECRET` as in the brief (or pass the same `WEBHOOK_SECRET` to `make contract`).
+3. Run `make contract BASE_URL=<target>` and keep the full output. Don't set `FINISHED_ONLY`: it hides what is missing.
 
 ## Report
 

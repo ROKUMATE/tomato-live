@@ -79,6 +79,7 @@ CONTEXT.md                living state, decisions, what's next
 `riders.id` and `restaurants.id` equal the user's id, so the ids from `/api/eval/actors` work everywhere.
 
 - `users(id uuid pk, role, name, email unique null, password_hash null)`
+- `customers(id pk → users, lat, lng)`: the stored address. There is a row only when the customer gave one
 - `restaurants(id pk → users, lat, lng, prep_minutes, menu jsonb)`
 - `riders(id pk → users, capacity int, load int default 0, CHECK (load BETWEEN 0 AND capacity))`
 - `orders(id, customer_id, restaurant_id, rider_id null, status, payment_status, items jsonb, total numeric(12,2), pickup_lat/lng, drop_lat/lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at)` with `UNIQUE (customer_id, idempotency_key)`
@@ -121,7 +122,7 @@ An assigned order stays READY with `rider_id` set. Don't invent an ASSIGNED stat
 {"restaurant_id": "…", "items": [{"name": "Masala Dosa", "quantity": 2, "price": 120}], "dropoff": {"lat": 12.97, "lng": 77.59}}
 ```
 
-Aliases: `restaurantId`; `qty`; `unit_price`; `delivery_location`, `delivery_address`, `drop`. Missing dropoff uses the customer's seeded address. `menu_item_id` always uses the server's menu price. Client-supplied prices are honoured only in EVAL_MODE, and an item with no price there uses the restaurant's default menu price. Outside EVAL_MODE, unknown items are a 400. Say this in the README, since trusting client prices in production would be a real bug.
+Aliases: `restaurantId`; `qty`; `unit_price`; `delivery_location`, `delivery_address`, `drop`. Missing dropoff uses the customer's stored address (`customers`), and with neither it is a 400. A `delivery_address` sent as text has no coordinates, so it is ignored like an unknown field. `menu_item_id` always uses the server's menu price. Client-supplied prices are honoured only in EVAL_MODE, and an item with no price there uses the restaurant's default menu price, which is that of the first dish on its menu. Outside EVAL_MODE, unknown items are a 400. Say this in the README, since trusting client prices in production would be a real bug.
 
 ## 6. Rider locations
 
@@ -225,9 +226,14 @@ The same rider repeating a successful accept gets 200 with the same body, becaus
 1. Read the **raw** body (max 64 KB) before parsing. Parse `t` and every `v1`.
 2. HMAC-SHA256 over `"<t>.<raw body>"`, compare with `hmac.Equal`. The secret is the full string including `whsec_`.
 3. `|now - t| > 300s`: 401. Bad or missing signature: 401 `INVALID_SIGNATURE`.
-4. One tx: `INSERT INTO payment_events ... ON CONFLICT DO NOTHING`. No row: 200 `{"received":true,"duplicate":true}` with no effect.
-5. Lock the order. Amount ≠ total: 422 and roll back, so a corrected event with the same id can still work. Unknown order: 404. Cancelled order: record it, `REFUND_DUE`, 200.
-6. Otherwise mark paid and move PLACED to ACCEPTED.
+4. One tx. **Lock the order row first** (`FOR UPDATE`). No row: 404.
+5. `INSERT INTO payment_events ... ON CONFLICT DO NOTHING`. Nothing inserted: 200 `{"received":true,"duplicate":true}` with no effect.
+6. Amount ≠ total: 422 and roll back, so a corrected event with the same id can still work.
+7. Already paid by another event: keep the record, change nothing, 200. Cancelled order: `REFUND_DUE`, 200. Otherwise mark paid and move PLACED to ACCEPTED.
+
+Correctly signed events of any other type get 200 and do nothing.
+
+**Why the lock comes first.** The foreign key makes the insert take a `KEY SHARE` lock on the order. Two different events for one order can both hold that lock, and then each waits for the other before it can have `FOR UPDATE`: a deadlock. Locking first also keeps the order → offer → rider rule of section 7.
 
 Test vector, secret `whsec_aiopen_r2_test`, `t=1700000000`, body `{"id":"evt_1"}`:
 `af1e9a103aaecca2c6f22e35b3ef60bc020b9dd3dbb4607e07de5c0fe2a598e6`

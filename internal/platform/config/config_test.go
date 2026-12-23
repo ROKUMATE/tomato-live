@@ -9,9 +9,10 @@ import (
 
 func env(overrides map[string]string) func(string) string {
 	vars := map[string]string{
-		"DATABASE_URL": "postgres://u:p@localhost:5432/tomato",
-		"REDIS_URL":    "redis://localhost:6379/0",
-		"JWT_SECRET":   strings.Repeat("k", 32),
+		"DATABASE_URL":   "postgres://u:p@localhost:5432/tomato",
+		"REDIS_URL":      "redis://localhost:6379/0",
+		"JWT_SECRET":     strings.Repeat("k", 32),
+		"WEBHOOK_SECRET": "whsec_test",
 	}
 	for k, v := range overrides {
 		vars[k] = v
@@ -27,6 +28,9 @@ func TestLoadDefaults(t *testing.T) {
 	if c.HTTPAddr != ":8080" || c.LogLevel != slog.LevelInfo || c.ShutdownTimeout != 15*time.Second {
 		t.Errorf("unexpected defaults: %+v", c)
 	}
+	if c.DBMaxConns != 30 || c.EvalMode || !c.AutoAcceptOnPayment {
+		t.Errorf("unexpected defaults: %+v", c)
+	}
 }
 
 func TestLoadReportsEveryMissingSettingAtOnce(t *testing.T) {
@@ -34,7 +38,7 @@ func TestLoadReportsEveryMissingSettingAtOnce(t *testing.T) {
 	if err == nil {
 		t.Fatal("an empty environment was accepted")
 	}
-	for _, name := range []string{"DATABASE_URL is required", "REDIS_URL is required", "JWT_SECRET is required"} {
+	for _, name := range []string{"DATABASE_URL is required", "REDIS_URL is required", "JWT_SECRET is required", "WEBHOOK_SECRET is required"} {
 		if !strings.Contains(err.Error(), name) {
 			t.Errorf("message does not say %q:\n%v", name, err)
 		}
@@ -51,6 +55,8 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		{"wrong database scheme", map[string]string{"DATABASE_URL": "mysql://u:p@h/db"}, "DATABASE_URL must be a URL"},
 		{"redis without scheme", map[string]string{"REDIS_URL": "localhost:6379"}, "REDIS_URL must be a URL"},
 		{"log level", map[string]string{"LOG_LEVEL": "loud"}, "LOG_LEVEL must be"},
+		{"pool size", map[string]string{"DB_MAX_CONNS": "0"}, "DB_MAX_CONNS must be"},
+		{"eval mode", map[string]string{"EVAL_MODE": "maybe"}, "EVAL_MODE must be"},
 		{"shutdown timeout", map[string]string{"SHUTDOWN_TIMEOUT": "15"}, "SHUTDOWN_TIMEOUT must be"},
 		{"admin email alone", map[string]string{"ADMIN_EMAIL": "ops@example.com"}, "must be set together"},
 		{"weak admin password", map[string]string{"ADMIN_EMAIL": "ops@example.com", "ADMIN_PASSWORD": "short"}, "ADMIN_PASSWORD must be"},

@@ -1,15 +1,21 @@
 package auth
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/mail"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/google/uuid"
 
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
+	"github.com/ROKUMATE/tomato-live/internal/menu"
+	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
+	"github.com/ROKUMATE/tomato-live/internal/platform/money"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
 )
 
@@ -23,23 +29,30 @@ const (
 	maxPrepMinutes     = 240
 	defaultCapacity    = 2
 	maxCapacity        = 10
+	maxMenuItems       = 100
 )
-
-type location struct {
-	Lat *float64 `json:"lat"`
-	Lng *float64 `json:"lng"`
-}
 
 type registerRequest struct {
 	Role     Role   `json:"role"`
 	Name     string `json:"name"`
 	Email    string `json:"email"`
 	Password string `json:"password"`
+	// Required for restaurants, optional for customers.
+	Location *geo.Input `json:"location"`
 	// Restaurants only.
-	Location    *location `json:"location"`
-	PrepMinutes *int32    `json:"prep_minutes"`
+	PrepMinutes *int32            `json:"prep_minutes"`
+	Menu        []menuItemRequest `json:"menu"`
 	// Riders only.
 	Capacity *int32 `json:"capacity"`
+
+	// Set by normalize.
+	point geo.Point
+	menu  menu.Menu
+}
+
+type menuItemRequest struct {
+	Name  string          `json:"name"`
+	Price json.RawMessage `json:"price"`
 }
 
 // normalize cleans the input, fills in defaults and reports what is wrong.
@@ -52,7 +65,7 @@ func (in *registerRequest) normalize() error {
 		problems["role"] = "must be customer, restaurant or rider"
 	}
 	in.Name = strings.TrimSpace(in.Name)
-	if n := utf8.RuneCountInString(in.Name); n == 0 || n > maxNameRunes {
+	if n := utf8.RuneCountInString(in.Name); n == 0 || n > maxNameRunes || strings.ContainsFunc(in.Name, unicode.IsControl) {
 		problems["name"] = "must be 1 to 100 characters"
 	}
 	in.Email = normalizeEmail(in.Email)
@@ -63,19 +76,17 @@ func (in *registerRequest) normalize() error {
 		problems["password"] = "must be 8 to 72 bytes long"
 	}
 
+	if in.Location != nil && in.Role != Rider {
+		in.point = in.Location.Point("location", problems)
+	}
+
 	switch in.Role {
 	case Restaurant:
 		// Orders copy the pickup point from here, so dispatch can't work without it.
-		if in.Location == nil || in.Location.Lat == nil || in.Location.Lng == nil {
+		if in.Location == nil {
 			problems["location"] = "restaurants must send lat and lng"
-		} else {
-			if *in.Location.Lat < -90 || *in.Location.Lat > 90 {
-				problems["location.lat"] = "must be between -90 and 90"
-			}
-			if *in.Location.Lng < -180 || *in.Location.Lng > 180 {
-				problems["location.lng"] = "must be between -180 and 180"
-			}
 		}
+		in.menu = parseMenu(in.Menu, problems)
 		if in.PrepMinutes == nil {
 			in.PrepMinutes = new(int32(defaultPrepMinutes))
 		} else if *in.PrepMinutes < 0 || *in.PrepMinutes > maxPrepMinutes {
@@ -89,6 +100,27 @@ func (in *registerRequest) normalize() error {
 		}
 	}
 	return problems.Err()
+}
+
+func parseMenu(items []menuItemRequest, problems respond.Fields) menu.Menu {
+	if len(items) > maxMenuItems {
+		problems["menu"] = "must have at most 100 items"
+		return nil
+	}
+	out := make(menu.Menu, len(items))
+	for i, item := range items {
+		field := fmt.Sprintf("menu[%d]", i)
+		out[i].Name = strings.TrimSpace(item.Name)
+		if n := utf8.RuneCountInString(out[i].Name); n == 0 || n > maxNameRunes || strings.ContainsFunc(out[i].Name, unicode.IsControl) {
+			problems[field+".name"] = "must be 1 to 100 characters"
+		}
+		price, err := money.Parse(string(item.Price))
+		if err != nil || price <= 0 {
+			problems[field+".price"] = "must be a number above 0 with at most 2 decimals"
+		}
+		out[i].Price = price
+	}
+	return out
 }
 
 func normalizeEmail(s string) string { return strings.ToLower(strings.TrimSpace(s)) }

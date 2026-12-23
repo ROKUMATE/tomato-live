@@ -3,9 +3,11 @@
 package respond
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -13,7 +15,8 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/platform/reqid"
 )
 
-const maxBodyBytes = 1 << 20
+// MaxBodyBytes is the limit for an ordinary JSON body.
+const MaxBodyBytes = 1 << 20
 
 // APIError is an error the client is meant to see. Any other error becomes a
 // 500 whose cause is logged and never sent.
@@ -94,22 +97,37 @@ func Error(ctx context.Context, w http.ResponseWriter, err error) {
 // Decode reads one JSON object from the request body into dst. Unknown fields
 // are ignored. The error is ready to pass to Error.
 func Decode(w http.ResponseWriter, r *http.Request, dst any) error {
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxBodyBytes))
-	err := dec.Decode(dst)
-	if err == nil {
-		if _, err := dec.Token(); !errors.Is(err, io.EOF) {
-			return malformed("Request body must hold a single JSON object")
-		}
-		return nil
+	body, err := ReadBody(w, r, MaxBodyBytes)
+	if err != nil {
+		return err
 	}
+	return Unmarshal(body, dst)
+}
 
+// ReadBody returns the raw request body, or a 413 when it is over limit bytes.
+func ReadBody(w http.ResponseWriter, r *http.Request, limit int64) ([]byte, error) {
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, limit))
 	var tooLarge *http.MaxBytesError
+	if errors.As(err, &tooLarge) {
+		return nil, NewError(http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE",
+			fmt.Sprintf("Request body is larger than %d KB", limit>>10))
+	}
+	if err != nil {
+		return nil, malformed("Request body could not be read")
+	}
+	return body, nil
+}
+
+// Unmarshal is Decode for a body that has already been read.
+func Unmarshal(body []byte, dst any) error {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return malformed("Request body is empty")
+	}
+	err := json.Unmarshal(body, dst)
 	var wrongType *json.UnmarshalTypeError
 	switch {
-	case errors.As(err, &tooLarge):
-		return NewError(http.StatusRequestEntityTooLarge, "BODY_TOO_LARGE", "Request body is larger than 1 MB")
-	case errors.Is(err, io.EOF):
-		return malformed("Request body is empty")
+	case err == nil:
+		return nil
 	case errors.As(err, &wrongType) && wrongType.Field != "":
 		return Fields{wrongType.Field: "has the wrong type: got " + wrongType.Value}.Err()
 	default:

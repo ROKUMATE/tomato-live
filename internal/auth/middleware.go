@@ -62,6 +62,9 @@ func RequireRole(roles ...Role) func(http.Handler) http.Handler {
 	}
 }
 
+// ErrNotYours is the 403 for someone else's resource.
+var ErrNotYours = respond.NewError(http.StatusForbidden, "NOT_YOURS", "This belongs to someone else")
+
 // RequireOwner returns nil when the caller is one of owners or an admin, and a
 // 403 otherwise. Use it once the resource is loaded, for example with an
 // order's customer, restaurant and rider ids.
@@ -73,7 +76,7 @@ func RequireOwner(ctx context.Context, owners ...uuid.UUID) error {
 	if p.Role == Admin || slices.Contains(owners, p.ID) {
 		return nil
 	}
-	return respond.NewError(http.StatusForbidden, "NOT_YOURS", "This belongs to someone else")
+	return ErrNotYours
 }
 
 // RequireSelf is RequireOwner for routes whose path parameter is the owner's
