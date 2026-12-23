@@ -114,6 +114,8 @@ func TestWebhookIgnoresOtherEventTypes(t *testing.T) {
 	for _, body := range []string{
 		strings.Replace(paymentEvent("evt_1", o.ID, "240"), "succeeded", "failed", 1),
 		`{"id":"evt_2","type":"customer.created","data":{"anything":[1]}}`,
+		`{"id":"evt_3","type":"customer.created","data":[1]}`,
+		`{"id":4,"type":"payout.paid","data":{"order_id":42}}`,
 	} {
 		if got := decode[webhookResult](t, a.signedWebhook(t, body), http.StatusOK); !got.Received {
 			t.Errorf("got %+v", got)
@@ -216,6 +218,17 @@ func TestTwoEventsPerOrderInParallelDoNotDeadlock(t *testing.T) {
 	if got := scan[int](t, a, `SELECT count(*) FROM order_events WHERE to_status = 'ACCEPTED'`); got != n {
 		t.Errorf("%d ACCEPTED events, want %d", got, n)
 	}
+}
+
+func TestMockPayDoesNotExistUnlessTurnedOn(t *testing.T) {
+	t.Parallel()
+	a := newAPIWith(t, options{mockPayOff: true})
+	c := a.city(t, 0, 1, 1)
+	o := a.newOrder(t, c.Customers[0], c.Restaurants[0].ID)
+	rec := a.do(t, "POST", "/api/payments/mock/pay", `{"order_id":"`+o.ID.String()+`"}`, c.Customers[0].Token)
+	assertError(t, rec, http.StatusNotFound, "NOT_FOUND")
+	a.assertPaid(t, o.ID, "PLACED", "PENDING", 0)
+	a.pay(t, "evt_1", o, http.StatusOK) // the real webhook does not depend on it
 }
 
 func TestMockPay(t *testing.T) {

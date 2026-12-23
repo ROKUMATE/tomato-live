@@ -49,7 +49,6 @@ func NewService(pool *pgxpool.Pool, cfg Config, now clock.Clock) *Service {
 
 type event struct {
 	ID   string    `json:"id"`
-	Type string    `json:"type"`
 	Data eventData `json:"data"`
 }
 
@@ -86,12 +85,19 @@ func (s *Service) Webhook(w http.ResponseWriter, r *http.Request) {
 
 // receive applies a verified event, and reports whether it was a repeat.
 func (s *Service) receive(ctx context.Context, body []byte) (duplicate bool, err error) {
+	// Read the type alone first: events of other types may have any shape.
+	var kind struct {
+		Type string `json:"type"`
+	}
+	if err := respond.Unmarshal(body, &kind); err != nil {
+		return false, err
+	}
+	if kind.Type != paymentSuccess {
+		return false, nil // not ours to act on, and an error would only make them retry
+	}
 	var e event
 	if err := respond.Unmarshal(body, &e); err != nil {
 		return false, err
-	}
-	if e.Type != paymentSuccess {
-		return false, nil // not ours to act on, and an error would only make them retry
 	}
 	problems := respond.Fields{}
 	if e.ID == "" || len(e.ID) > maxEventIDBytes || strings.ContainsFunc(e.ID, unicode.IsControl) {

@@ -37,6 +37,9 @@ type Config struct {
 	// AutoAcceptOnPayment moves a paid order to ACCEPTED without waiting for the
 	// restaurant.
 	AutoAcceptOnPayment bool
+	// MockPayments opens /api/payments/mock/pay, where customers can pay for
+	// their orders without money. Never turn it on in production.
+	MockPayments bool
 	// EvalMode opens /api/eval/actors to anyone and trusts prices sent by
 	// clients. Never turn it on in production.
 	EvalMode bool
@@ -56,6 +59,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 		WebhookSecret:       r.webhookSecret(),
 		AutoAcceptOnPayment: r.boolean("AUTO_ACCEPT_ON_PAYMENT", true),
+		MockPayments:        r.boolean("MOCK_PAYMENTS", false),
 		EvalMode:            r.boolean("EVAL_MODE", false),
 	}
 	c.AdminEmail, c.AdminPassword = r.admin()

@@ -11,6 +11,7 @@ services:
       JWT_SECRET: ${JWT_SECRET:?run make dev, or copy .env.example to .env}
       WEBHOOK_SECRET: ${WEBHOOK_SECRET:?copy this line from .env.example to .env}
       EVAL_MODE: ${EVAL_MODE:-false}
+      MOCK_PAYMENTS: ${MOCK_PAYMENTS:-false}
       AUTO_ACCEPT_ON_PAYMENT: ${AUTO_ACCEPT_ON_PAYMENT:-true}
       DB_MAX_CONNS: ${DB_MAX_CONNS:-30}
       ADMIN_EMAIL: ${ADMIN_EMAIL:-}
