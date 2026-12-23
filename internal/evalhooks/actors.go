@@ -1,0 +1,186 @@
+// Package evalhooks serves /api/eval/actors, which gives the judges' tests a
+// city full of accounts. Anyone can call it, so it exists only in EVAL_MODE.
+package evalhooks
+
+import (
+	"context"
+	"fmt"
+	"math/rand/v2"
+	"net/http"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/ROKUMATE/tomato-live/internal/auth"
+	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
+	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
+	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
+)
+
+const (
+	maxActors        = 1000
+	defaultCapacity  = 2
+	maxCapacity      = 10
+	restaurantRadius = 1000.0 // metres from "near"
+	customerRadius   = 3000.0
+	minPrepMinutes   = 8
+	maxPrepMinutes   = 20
+	// Beyond this latitude "within 1 km" stops making sense, and Redis GEO stops.
+	maxLatitude = 85
+)
+
+// Service creates actors.
+type Service struct {
+	pool   *pgxpool.Pool
+	tokens *auth.Tokens
+}
+
+// NewService returns a Service whose actors get tokens from tokens.
+func NewService(pool *pgxpool.Pool, tokens *auth.Tokens) *Service {
+	return &Service{pool: pool, tokens: tokens}
+}
+
+type actorsRequest struct {
+	Riders        int        `json:"riders"`
+	Restaurants   int        `json:"restaurants"`
+	Customers     int        `json:"customers"`
+	Near          *geo.Input `json:"near"`
+	RiderCapacity *int32     `json:"rider_capacity"`
+}
+
+type actor struct {
+	ID    uuid.UUID `json:"id"`
+	Token string    `json:"token"`
+}
+
+type riderActor struct {
+	actor
+	Capacity int32 `json:"capacity"`
+}
+
+type actorsResponse struct {
+	Riders      []riderActor `json:"riders"`
+	Restaurants []actor      `json:"restaurants"`
+	Customers   []actor      `json:"customers"`
+}
+
+func (in actorsRequest) validate() (near geo.Point, capacity int32, err error) {
+	problems := respond.Fields{}
+	for name, n := range map[string]int{"riders": in.Riders, "restaurants": in.Restaurants, "customers": in.Customers} {
+		if n < 0 || n > maxActors {
+			problems[name] = fmt.Sprintf("must be between 0 and %d", maxActors)
+		}
+	}
+	if in.Near == nil {
+		problems["near"] = "must be an object with lat and lng"
+	} else if near = in.Near.Point("near", problems); near.Lat < -maxLatitude || near.Lat > maxLatitude {
+		problems["near.lat"] = fmt.Sprintf("must be between -%d and %d", maxLatitude, maxLatitude)
+	}
+	capacity = defaultCapacity
+	if in.RiderCapacity != nil {
+		capacity = *in.RiderCapacity
+	}
+	if capacity < 1 || capacity > maxCapacity {
+		problems["rider_capacity"] = fmt.Sprintf("must be between 1 and %d", maxCapacity)
+	}
+	return near, capacity, problems.Err()
+}
+
+// CreateActors handles POST /api/eval/actors.
+func (s *Service) CreateActors(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var in actorsRequest
+	if err := respond.Decode(w, r, &in); err != nil {
+		respond.Error(ctx, w, err)
+		return
+	}
+	near, capacity, err := in.validate()
+	if err != nil {
+		respond.Error(ctx, w, err)
+		return
+	}
+	out, err := s.create(ctx, in, near, capacity)
+	if err != nil {
+		respond.Error(ctx, w, err)
+		return
+	}
+	respond.JSON(ctx, w, http.StatusCreated, out)
+}
+
+func (s *Service) create(ctx context.Context, in actorsRequest, near geo.Point, capacity int32) (actorsResponse, error) {
+	out := actorsResponse{
+		Riders:      make([]riderActor, in.Riders),
+		Restaurants: make([]actor, in.Restaurants),
+		Customers:   make([]actor, in.Customers),
+	}
+	users := make([]dbgen.CopyUsersParams, 0, in.Riders+in.Restaurants+in.Customers)
+	newActor := func(role auth.Role, name string) (actor, error) {
+		id := uuid.New()
+		users = append(users, dbgen.CopyUsersParams{ID: id, Role: string(role), Name: name})
+		token, _, err := s.tokens.Issue(auth.Principal{ID: id, Role: role})
+		return actor{ID: id, Token: token}, err
+	}
+
+	var err error
+	riders := make([]dbgen.CopyRidersParams, in.Riders)
+	for i := range riders {
+		a, err := newActor(auth.Rider, fmt.Sprintf("Rider %d", i+1))
+		if err != nil {
+			return out, err
+		}
+		out.Riders[i] = riderActor{actor: a, Capacity: capacity}
+		riders[i] = dbgen.CopyRidersParams{ID: a.ID, Capacity: capacity}
+	}
+	restaurants := make([]dbgen.CopyRestaurantsParams, in.Restaurants)
+	for i := range restaurants {
+		kitchen := kitchens[i%len(kitchens)]
+		name := kitchen.name
+		if n := i / len(kitchens); n > 0 {
+			name = fmt.Sprintf("%s %d", name, n+1)
+		}
+		if out.Restaurants[i], err = newActor(auth.Restaurant, name); err != nil {
+			return out, err
+		}
+		dishes, err := kitchen.menu.Encode()
+		if err != nil {
+			return out, fmt.Errorf("encode menu: %w", err)
+		}
+		at := near.RandomWithin(restaurantRadius)
+		restaurants[i] = dbgen.CopyRestaurantsParams{
+			ID: out.Restaurants[i].ID, Lat: at.Lat, Lng: at.Lng, Menu: dishes,
+			PrepMinutes: minPrepMinutes + rand.Int32N(maxPrepMinutes-minPrepMinutes+1), //nolint:gosec // test data
+		}
+	}
+	customers := make([]dbgen.CopyCustomersParams, in.Customers)
+	for i := range customers {
+		if out.Customers[i], err = newActor(auth.Customer, fmt.Sprintf("Customer %d", i+1)); err != nil {
+			return out, err
+		}
+		at := near.RandomWithin(customerRadius)
+		customers[i] = dbgen.CopyCustomersParams{ID: out.Customers[i].ID, Lat: at.Lat, Lng: at.Lng}
+	}
+
+	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		q := dbgen.New(tx)
+		if _, err := q.CopyUsers(ctx, users); err != nil { // the others refer to it
+			return err
+		}
+		if _, err := q.CopyRiders(ctx, riders); err != nil {
+			return err
+		}
+		if _, err := q.CopyRestaurants(ctx, restaurants); err != nil {
+			return err
+		}
+		_, err := q.CopyCustomers(ctx, customers)
+		return err
+	})
+	if err != nil {
+		return out, fmt.Errorf("create actors: %w", err)
+	}
+
+	// STEP 3 HOOK: seed the riders' locations here, after the commit. Place each
+	// of out.Riders within 1 km of near, seen now, and add it to riders:seeded
+	// (ARCHITECTURE section 6).
+	return out, nil
+}

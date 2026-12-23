@@ -7,13 +7,30 @@ package dbgen
 
 import (
 	"context"
+	"time"
 
 	"github.com/google/uuid"
 )
 
+const createCustomer = `-- name: CreateCustomer :exec
+INSERT INTO customers (id, lat, lng)
+VALUES ($1, $2, $3)
+`
+
+type CreateCustomerParams struct {
+	ID  uuid.UUID
+	Lat float64
+	Lng float64
+}
+
+func (q *Queries) CreateCustomer(ctx context.Context, arg CreateCustomerParams) error {
+	_, err := q.db.Exec(ctx, createCustomer, arg.ID, arg.Lat, arg.Lng)
+	return err
+}
+
 const createRestaurant = `-- name: CreateRestaurant :exec
-INSERT INTO restaurants (id, lat, lng, prep_minutes)
-VALUES ($1, $2, $3, $4)
+INSERT INTO restaurants (id, lat, lng, prep_minutes, menu)
+VALUES ($1, $2, $3, $4, $5)
 `
 
 type CreateRestaurantParams struct {
@@ -21,6 +38,7 @@ type CreateRestaurantParams struct {
 	Lat         float64
 	Lng         float64
 	PrepMinutes int32
+	Menu        []byte
 }
 
 func (q *Queries) CreateRestaurant(ctx context.Context, arg CreateRestaurantParams) error {
@@ -29,6 +47,7 @@ func (q *Queries) CreateRestaurant(ctx context.Context, arg CreateRestaurantPara
 		arg.Lat,
 		arg.Lng,
 		arg.PrepMinutes,
+		arg.Menu,
 	)
 	return err
 }
@@ -80,6 +99,34 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 	return i, err
 }
 
+const getCustomer = `-- name: GetCustomer :one
+SELECT id, lat, lng FROM customers WHERE id = $1
+`
+
+func (q *Queries) GetCustomer(ctx context.Context, id uuid.UUID) (Customer, error) {
+	row := q.db.QueryRow(ctx, getCustomer, id)
+	var i Customer
+	err := row.Scan(&i.ID, &i.Lat, &i.Lng)
+	return i, err
+}
+
+const getRestaurant = `-- name: GetRestaurant :one
+SELECT id, lat, lng, prep_minutes, menu FROM restaurants WHERE id = $1
+`
+
+func (q *Queries) GetRestaurant(ctx context.Context, id uuid.UUID) (Restaurant, error) {
+	row := q.db.QueryRow(ctx, getRestaurant, id)
+	var i Restaurant
+	err := row.Scan(
+		&i.ID,
+		&i.Lat,
+		&i.Lng,
+		&i.PrepMinutes,
+		&i.Menu,
+	)
+	return i, err
+}
+
 const getUserByEmail = `-- name: GetUserByEmail :one
 SELECT id, role, name, email, password_hash, created_at FROM users WHERE email = $1
 `
@@ -96,6 +143,60 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email *string) (User, erro
 		&i.CreatedAt,
 	)
 	return i, err
+}
+
+const listRestaurants = `-- name: ListRestaurants :many
+SELECT r.id, r.lat, r.lng, r.prep_minutes, r.menu, u.name, u.created_at
+FROM restaurants r
+JOIN users u ON u.id = r.id
+WHERE $1::timestamptz IS NULL
+   OR (u.created_at, u.id) < ($1::timestamptz, $2::uuid)
+ORDER BY u.created_at DESC, u.id DESC
+LIMIT $3
+`
+
+type ListRestaurantsParams struct {
+	BeforeAt *time.Time
+	BeforeID *uuid.UUID
+	MaxRows  int32
+}
+
+type ListRestaurantsRow struct {
+	ID          uuid.UUID
+	Lat         float64
+	Lng         float64
+	PrepMinutes int32
+	Menu        []byte
+	Name        string
+	CreatedAt   time.Time
+}
+
+func (q *Queries) ListRestaurants(ctx context.Context, arg ListRestaurantsParams) ([]ListRestaurantsRow, error) {
+	rows, err := q.db.Query(ctx, listRestaurants, arg.BeforeAt, arg.BeforeID, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRestaurantsRow
+	for rows.Next() {
+		var i ListRestaurantsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Lat,
+			&i.Lng,
+			&i.PrepMinutes,
+			&i.Menu,
+			&i.Name,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const upsertAdmin = `-- name: UpsertAdmin :one
