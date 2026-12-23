@@ -33,8 +33,11 @@ logs: ## Follow the app's logs
 	     -e "s/^POSTGRES_PASSWORD=$$/POSTGRES_PASSWORD=$$(openssl rand -hex 16)/" .env.example > .env
 	@echo "created .env with new random secrets"
 
+# The race suite runs last and alone. Next to the other packages it overloads a
+# small CI machine, and then pings and dispatch run into their time limits.
 test: ## All Go tests with -race, on real Postgres and Redis
-	go test -race -count=1 ./...
+	go test -race -count=1 $$(go list ./... | grep -v /test/race)
+	go test -race -count=1 ./test/race/...
 
 race: ## Dispatch race tests, 20 times (RACE_COUNT=n changes that)
 	go test -race -count=$(RACE_COUNT) -timeout 30m -v ./test/race/... | grep -vE '^=== (RUN|PAUSE|CONT)'
