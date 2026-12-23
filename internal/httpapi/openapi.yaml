@@ -1,0 +1,236 @@
+openapi: 3.0.3
+info:
+  title: Tomato Live API
+  version: 0.1.0
+  description: |
+    Live dispatch for food delivery.
+
+    Send the token from register or login as `Authorization: Bearer <token>`. It lasts 24 hours.
+
+    Every error, including 404, 405 and 500, has the same shape: see the `Error` schema.
+    Quote its `request_id` when reporting a problem.
+servers:
+  - url: /
+tags:
+  - name: auth
+    description: Accounts and tokens
+  - name: system
+    description: Health checks
+
+paths:
+  /api/auth/register:
+    post:
+      tags: [auth]
+      operationId: register
+      summary: Create an account
+      description: |
+        Creates a customer, restaurant or rider and returns a token.
+        Restaurants must send `location`, because it becomes the pickup point of their orders.
+        Admin accounts come from the server's configuration and can't be created here.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/RegisterRequest'}
+            examples:
+              customer:
+                value: {role: customer, name: Asha, email: asha@example.com, password: correct-horse}
+              restaurant:
+                value:
+                  role: restaurant
+                  name: Dosa Corner
+                  email: dosa@example.com
+                  password: correct-horse
+                  location: {lat: 12.9716, lng: 77.5946}
+                  prep_minutes: 15
+              rider:
+                value: {role: rider, name: Ravi, email: ravi@example.com, password: correct-horse, capacity: 2}
+      responses:
+        '201':
+          description: Account created
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Session'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '403':
+          description: '`ADMIN_SIGNUP_FORBIDDEN`: the role was `admin`'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '409':
+          description: '`EMAIL_TAKEN`: an account with this email exists'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /api/auth/login:
+    post:
+      tags: [auth]
+      operationId: login
+      summary: Get a token
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: '#/components/schemas/LoginRequest'}
+      responses:
+        '200':
+          description: Logged in
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Session'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401':
+          description: '`INVALID_CREDENTIALS`: the email or the password is wrong'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /healthz:
+    get:
+      tags: [system]
+      operationId: healthz
+      summary: Is the process up?
+      responses:
+        '200':
+          description: The process is up
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [ok]}
+
+  /readyz:
+    get:
+      tags: [system]
+      operationId: readyz
+      summary: Can it serve requests?
+      description: Checks Postgres and Redis.
+      responses:
+        '200':
+          description: Every dependency answers
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, checks]
+                properties:
+                  status: {type: string, enum: [ok]}
+                  checks:
+                    type: object
+                    additionalProperties: {type: string, enum: [ok]}
+              example: {status: ok, checks: {postgres: ok, redis: ok}}
+        '503':
+          description: '`NOT_READY`: `details` says which dependency is down'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+
+components:
+  responses:
+    BadRequest:
+      description: |
+        `MALFORMED_JSON`, or `VALIDATION_FAILED` with one entry per bad field in `details.fields`
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example:
+            error:
+              code: VALIDATION_FAILED
+              message: Some fields are missing or invalid
+              details: {fields: {email: must be a valid email address}}
+              request_id: 7b0c7a54-4c5c-4a0e-9a55-0d6f3c1c2f11
+    BodyTooLarge:
+      description: '`BODY_TOO_LARGE`: the body is larger than 1 MB'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    Internal:
+      description: '`INTERNAL`: a bug or an outage on our side'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error:
+          type: object
+          required: [code, message, details, request_id]
+          properties:
+            code:
+              type: string
+              description: Stable and machine-readable
+            message:
+              type: string
+              description: For people; may change
+            details:
+              type: object
+              additionalProperties: true
+            request_id: {type: string}
+
+    RegisterRequest:
+      type: object
+      required: [role, name, email, password]
+      properties:
+        role: {type: string, enum: [customer, restaurant, rider]}
+        name: {type: string, minLength: 1, maxLength: 100}
+        email: {type: string, format: email, maxLength: 254}
+        password: {type: string, format: password, minLength: 8, maxLength: 72}
+        location:
+          allOf:
+            - $ref: '#/components/schemas/Point'
+          description: Required for restaurants, ignored for others
+        prep_minutes:
+          type: integer
+          minimum: 0
+          maximum: 240
+          default: 15
+          description: Restaurants only
+        capacity:
+          type: integer
+          minimum: 1
+          maximum: 10
+          default: 2
+          description: Riders only. How many orders the rider can carry at once
+
+    LoginRequest:
+      type: object
+      required: [email, password]
+      properties:
+        email: {type: string, format: email}
+        password: {type: string, format: password}
+      example: {email: asha@example.com, password: correct-horse}
+
+    Point:
+      type: object
+      required: [lat, lng]
+      properties:
+        lat: {type: number, format: double, minimum: -90, maximum: 90}
+        lng: {type: number, format: double, minimum: -180, maximum: 180}
+
+    Session:
+      type: object
+      required: [token, token_type, expires_at, user]
+      properties:
+        token: {type: string}
+        token_type: {type: string, enum: [Bearer]}
+        expires_at: {type: string, format: date-time}
+        user: {$ref: '#/components/schemas/User'}
+
+    User:
+      type: object
+      required: [id, role, name, email]
+      properties:
+        id: {type: string, format: uuid}
+        role: {type: string, enum: [customer, restaurant, rider, admin]}
+        name: {type: string}
+        email: {type: string}

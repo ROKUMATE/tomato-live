@@ -1,0 +1,67 @@
+SHELL := /bin/bash
+.SHELLFLAGS := -eu -o pipefail -c
+.DEFAULT_GOAL := help
+
+BASE_URL ?= http://localhost:8080
+BIN      := $(CURDIR)/bin
+COMPOSE  := docker compose
+
+GOLANGCI_LINT_VERSION := v2.16.0
+SQLC_VERSION          := v1.31.1
+GOLANGCI_LINT := $(BIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)
+SQLC          := $(BIN)/sqlc-$(SQLC_VERSION)
+
+.PHONY: help dev down logs test race lint contract sim build generate generate-check
+
+help: ## List the commands
+	@awk -F':.*## ' '/^[a-z-]+:.*## / {printf "  make %-15s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+
+dev: .env ## Build and start app, Postgres and Redis in Docker
+	$(COMPOSE) up --build --detach --wait
+	@addr=$$($(COMPOSE) port app 8080); echo "API   http://localhost:$${addr##*:}"; echo "Docs  http://localhost:$${addr##*:}/docs"
+
+down: ## Stop the dev stack (data is kept)
+	$(COMPOSE) down
+
+logs: ## Follow the app's logs
+	$(COMPOSE) logs --follow app
+
+# First run only: random secrets, kept out of git.
+.env:
+	@sed -e "s/^JWT_SECRET=$$/JWT_SECRET=$$(openssl rand -hex 32)/" \
+	     -e "s/^POSTGRES_PASSWORD=$$/POSTGRES_PASSWORD=$$(openssl rand -hex 16)/" .env.example > .env
+	@echo "created .env with new random secrets"
+
+test: ## All Go tests with -race, on real Postgres and Redis
+	go test -race -count=1 ./...
+
+race: ## Dispatch race tests, 20 times
+	@if ! grep -rqs '^func Test' test/race; then echo "race: NOT RUN: there are no dispatch race tests yet"; exit 1; fi
+	go test -race -count=20 ./test/race/...
+
+lint: $(GOLANGCI_LINT) ## golangci-lint, and no now() in SQL
+	$(GOLANGCI_LINT) run ./...
+	@if grep -rniE '\bnow\(\)|current_timestamp' db --include='*.sql'; then echo "lint: use clock_timestamp() instead"; exit 1; fi
+
+contract: ## Black-box tests against BASE_URL
+	BASE_URL=$(BASE_URL) go test -tags contract -count=1 -v ./test/contract/...
+
+sim: ## Simulator against BASE_URL
+	BASE_URL=$(BASE_URL) go run ./cmd/sim
+
+build: ## bin/tomato and bin/sim
+	CGO_ENABLED=0 go build -trimpath -o $(BIN)/ ./cmd/tomato ./cmd/sim
+
+generate: $(SQLC) ## Regenerate the sqlc code
+	$(SQLC) generate
+
+generate-check: $(SQLC) ## Fail if the committed sqlc code is out of date
+	$(SQLC) diff
+
+$(GOLANGCI_LINT):
+	GOBIN=$(BIN) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)
+	@mv $(BIN)/golangci-lint $@
+
+$(SQLC):
+	GOBIN=$(BIN) go install github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)
+	@mv $(BIN)/sqlc $@

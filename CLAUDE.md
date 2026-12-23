@@ -1,0 +1,62 @@
+# Tomato Live: working rules
+
+Backend for a food-delivery dispatcher, in Go. One binary; Postgres holds the truth, Redis only what can be rebuilt.
+
+## Where truth lives
+
+1. `docs/BRIEF.md`: the organiser's text. Wins every conflict. Never edit it.
+2. `docs/ARCHITECTURE.md`: our design. Change a decision only for a concrete reason, recorded in `CONTEXT.md`.
+3. `CONTEXT.md`: current state, decisions, gaps, what's next. Read it at the start of every session.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `make dev` | Build and start app, Postgres and Redis in Docker; creates `.env` on first run |
+| `make test` | All Go tests with `-race`. Real Postgres and Redis through testcontainers |
+| `make race` | Dispatch race tests, `-race -count=20` |
+| `make lint` | golangci-lint, plus the `now()` ban in `db/` |
+| `make contract` | Black-box tests in `test/contract` against `BASE_URL` (default `http://localhost:8080`) |
+| `make sim` | Simulator against `BASE_URL` |
+| `make build` | `bin/tomato` and `bin/sim` |
+
+Also: `make generate` (sqlc), `make down`, `make logs`.
+Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` together to run the tests without Docker.
+
+## Hard rules
+
+- Dispatch never runs inside an HTTP handler. Handlers write a `dispatch_jobs` row; workers do the rest.
+- Pings never write to Postgres.
+- Lock order is order, offer, rider. At most one rider row per transaction.
+- Expiry uses `clock_timestamp()`, never `now()`, and never the Go clock.
+- Publish (Redis pub/sub) only after the transaction commits.
+- Every error goes through the one envelope: return or write a `respond.APIError`. Never call `http.Error`.
+- The caller's id and role come from the JWT (`auth.PrincipalFrom`), never from a body, query or model output.
+- No secrets in git. New config goes in `internal/platform/config` and `.env.example`.
+- SQL lives in `db/queries` and goes through sqlc. Commit the generated code; never edit it by hand.
+- Migrations are append-only once merged: add a new file, don't edit an old one.
+
+## Git
+
+- One branch per step, named `step-N-name`. Push the branch, but never merge until the user asks.
+- Conventional commit messages (`feat:`, `fix:`, `test:`, `docs:`, `chore:`, `ci:`).
+
+## Done means
+
+- Tests written, and passing with `-race`.
+- `internal/httpapi/openapi.yaml` updated (a test fails if a route is missing).
+- `CONTEXT.md` rewritten to match reality.
+- Committed with conventional commit messages, and the branch pushed.
+
+## STEP REPORT
+
+Every step ends with a STEP REPORT printed in the chat:
+
+1. Repo URL, branch, commit SHA.
+2. CI run URL and result.
+3. Each requirement, with the test that proves it.
+4. The real last 30 lines of `make test` and of `make lint`.
+5. Anything skipped or different from `ARCHITECTURE.md`, and why.
+6. Known problems.
+
+Never write "passing" for something you did not run.

@@ -1,0 +1,199 @@
+//go:build contract
+
+// Package contract checks a running server against docs/BRIEF.md, over HTTP
+// only. It imports nothing from internal/. Run it with `make contract`.
+package contract
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"strings"
+	"testing"
+	"time"
+)
+
+var (
+	baseURL = strings.TrimRight(envOr("BASE_URL", "http://localhost:8080"), "/")
+	client  = &http.Client{Timeout: 10 * time.Second}
+)
+
+func envOr(name, fallback string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return fallback
+}
+
+func TestMain(m *testing.M) {
+	res, err := client.Get(baseURL + "/readyz") //nolint:noctx // the client has a timeout
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "contract: no server at %s: %v\n", baseURL, err)
+		os.Exit(1)
+	}
+	_ = res.Body.Close()
+	os.Exit(m.Run())
+}
+
+// TestBrief has one subtest per requirement, in the order of docs/BRIEF.md.
+func TestBrief(t *testing.T) {
+	t.Run("M1_auth_and_roles", authAndRoles)
+	t.Run("M2_order_state_machine", pending("POST /api/orders", "POST /api/orders/x/status", "GET /api/orders/x"))
+	t.Run("M3_rider_locations", pending("POST /api/riders/x/location"))
+	t.Run("M4_dispatch", pending("POST /api/riders/x/offers/x/accept"))
+	t.Run("M5_live_tracking", pending("GET /api/orders/x/track"))
+	t.Run("M6_payments", pending("POST /api/payments/webhook"))
+	t.Run("M7_ai_support", pending("POST /api/support/ask"))
+	t.Run("Docs", docs)
+	t.Run("Hook_eval_actors", pending("POST /api/eval/actors"))
+	t.Run("Hook_rider_offers", pending("GET /api/riders/x/offers"))
+}
+
+// pending fails, always. A requirement passes only when its entry in TestBrief
+// is replaced by a test of its behaviour; a route that exists is not enough.
+func pending(routes ...string) func(*testing.T) {
+	return func(t *testing.T) {
+		for _, route := range routes {
+			method, path, _ := strings.Cut(route, " ")
+			if res := call(t, method, path, "", nil); res.status == http.StatusNotFound {
+				t.Errorf("not implemented: %s", route)
+			} else {
+				t.Errorf("no behaviour test yet: %s exists (%d)", route, res.status)
+			}
+		}
+	}
+}
+
+func authAndRoles(t *testing.T) {
+	email := func(role string) string {
+		return fmt.Sprintf("%s-%d@contract.example.com", role, time.Now().UnixNano())
+	}
+	for _, role := range []string{"customer", "restaurant", "rider"} {
+		t.Run("register_and_login_"+role, func(t *testing.T) {
+			address := email(role)
+			account := map[string]any{"role": role, "name": "Contract", "email": address, "password": "correct-horse"}
+			if role == "restaurant" {
+				account["location"] = map[string]float64{"lat": 12.9716, "lng": 77.5946}
+			}
+			created := call(t, "POST", "/api/auth/register", "", account)
+			created.wantStatus(t, http.StatusCreated)
+			created.wantToken(t)
+
+			login := call(t, "POST", "/api/auth/login", "", map[string]any{"email": address, "password": "correct-horse"})
+			login.wantStatus(t, http.StatusOK)
+			login.wantToken(t)
+
+			call(t, "POST", "/api/auth/register", "", account).wantError(t, http.StatusConflict)
+			wrong := map[string]any{"email": address, "password": "wrong-password"}
+			call(t, "POST", "/api/auth/login", "", wrong).wantError(t, http.StatusUnauthorized)
+		})
+	}
+	t.Run("admin_signup_is_refused", func(t *testing.T) {
+		admin := map[string]any{"role": "admin", "name": "Eve", "email": email("admin"), "password": "correct-horse"}
+		call(t, "POST", "/api/auth/register", "", admin).wantError(t, http.StatusForbidden)
+	})
+	t.Run("invalid_input_names_the_fields", func(t *testing.T) {
+		res := call(t, "POST", "/api/auth/register", "", map[string]any{"role": "customer", "email": "nope"})
+		details := res.wantError(t, http.StatusBadRequest)
+		fields, _ := details["fields"].(map[string]any)
+		for _, name := range []string{"name", "email", "password"} {
+			if fields[name] == nil {
+				t.Errorf("nothing about %s in %v", name, details)
+			}
+		}
+	})
+	t.Run("one_error_format", func(t *testing.T) {
+		call(t, "GET", "/api/no-such-path", "", nil).wantError(t, http.StatusNotFound)
+		call(t, "GET", "/api/auth/login", "", nil).wantError(t, http.StatusMethodNotAllowed)
+	})
+	t.Run("protected_routes_check_token_and_role", func(t *testing.T) {
+		t.Error("no behaviour test yet: no route needs a token until orders exist")
+	})
+}
+
+func docs(t *testing.T) {
+	page := call(t, "GET", "/docs", "", nil)
+	page.wantStatus(t, http.StatusOK)
+	if !bytes.Contains(page.body, []byte("swagger-ui")) {
+		t.Error("/docs is not the API documentation")
+	}
+	spec := call(t, "GET", "/docs/openapi.yaml", "", nil)
+	spec.wantStatus(t, http.StatusOK)
+	if !bytes.HasPrefix(spec.body, []byte("openapi: 3")) {
+		t.Error("/docs/openapi.yaml is not an OpenAPI 3 document")
+	}
+}
+
+type response struct {
+	status int
+	body   []byte
+}
+
+func call(t *testing.T, method, path, token string, body any) response {
+	t.Helper()
+	var reader io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		reader = bytes.NewReader(b)
+	}
+	req, err := http.NewRequestWithContext(t.Context(), method, baseURL+path, reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	b, err := io.ReadAll(res.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return response{res.StatusCode, b}
+}
+
+func (r response) wantStatus(t *testing.T, status int) {
+	t.Helper()
+	if r.status != status {
+		t.Fatalf("got %d, want %d: %s", r.status, status, r.body)
+	}
+}
+
+func (r response) wantToken(t *testing.T) {
+	t.Helper()
+	var body struct{ Token string }
+	if err := json.Unmarshal(r.body, &body); err != nil || strings.Count(body.Token, ".") != 2 {
+		t.Errorf("no JWT in the response (%v)", err)
+	}
+}
+
+// wantError checks the status and the error envelope, and returns its details.
+func (r response) wantError(t *testing.T, status int) map[string]any {
+	t.Helper()
+	r.wantStatus(t, status)
+	var body struct {
+		Error struct {
+			Code      string         `json:"code"`
+			Message   string         `json:"message"`
+			Details   map[string]any `json:"details"`
+			RequestID string         `json:"request_id"`
+		} `json:"error"`
+	}
+	if err := json.Unmarshal(r.body, &body); err != nil {
+		t.Fatalf("not the error envelope: %s", r.body)
+	}
+	if e := body.Error; e.Code == "" || e.Message == "" || e.RequestID == "" || e.Details == nil {
+		t.Errorf("the error envelope is incomplete: %s", r.body)
+	}
+	return body.Error.Details
+}
