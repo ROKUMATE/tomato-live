@@ -46,19 +46,33 @@ const (
 	RefundDue      = "REFUND_DUE"
 )
 
-// The values of order_events.type written so far.
+// The values of order_events.type.
 const (
-	EventStatus  = "status"
-	EventPayment = "payment"
+	EventStatus        = "status"
+	EventPayment       = "payment"
+	EventRiderAssigned = "rider_assigned"
+	EventOfferDeclined = "offer_declined"
+	EventOfferExpired  = "offer_expired"
+	// EventNoRider is written by the query AddNoRiderEvent, once per waiting spell.
+	EventNoRider = "no_rider_available"
 )
 
-// PaymentWebhook is the role of the payment provider. No token carries it.
-const PaymentWebhook auth.Role = "payment"
+// Roles for what no person does. No token carries them.
+const (
+	PaymentWebhook auth.Role = "payment"
+	Dispatcher     auth.Role = "dispatch"
+)
 
 // Actor is who asks for a change.
 type Actor struct {
 	Role auth.Role
-	ID   uuid.UUID // uuid.Nil for the payment provider
+	ID   uuid.UUID // uuid.Nil for PaymentWebhook and Dispatcher
+}
+
+// Change is what a transition did.
+type Change struct {
+	Order   dbgen.Order
+	Revoked *dbgen.Offer // the live offer that a cancellation closed, if any
 }
 
 type move struct{ from, to Status }
@@ -96,17 +110,17 @@ func Lock(ctx context.Context, tx pgx.Tx, id uuid.UUID) (dbgen.Order, error) {
 // transaction it locks the order, checks that actor may make this move, writes
 // the status, adds an event, and does what the move implies for the dispatch
 // job, the live offer and the rider's load. It touches at most one rider row.
-func Transition(ctx context.Context, tx pgx.Tx, id uuid.UUID, to Status, actor Actor) (dbgen.Order, error) {
+func Transition(ctx context.Context, tx pgx.Tx, id uuid.UUID, to Status, actor Actor) (Change, error) {
 	order, err := Lock(ctx, tx, id)
 	if err != nil {
-		return dbgen.Order{}, err
+		return Change{}, err
 	}
 	from := Status(order.Status)
 	if err := check(order, to, actor); err != nil {
-		return dbgen.Order{}, err
+		return Change{}, err
 	}
 	if from == to {
-		return order, nil // the restaurant accepting what the payment already accepted
+		return Change{Order: order}, nil // the restaurant accepting what the payment already accepted
 	}
 
 	q := dbgen.New(tx)
@@ -116,24 +130,25 @@ func Transition(ctx context.Context, tx pgx.Tx, id uuid.UUID, to Status, actor A
 	}
 	order, err = q.SetOrderStatus(ctx, dbgen.SetOrderStatusParams{ID: id, Status: string(to), PaymentStatus: payment})
 	if err != nil {
-		return dbgen.Order{}, fmt.Errorf("set order status: %w", err)
+		return Change{}, fmt.Errorf("set order status: %w", err)
 	}
 	if err := AddEvent(ctx, tx, id, EventStatus, from, to, actor, nil); err != nil {
-		return dbgen.Order{}, err
+		return Change{}, err
 	}
 
+	change := Change{Order: order}
 	switch to {
 	case Ready:
 		err = q.CreateDispatchJob(ctx, id)
 	case Cancelled:
-		err = revokeOffer(ctx, q, id)
+		change.Revoked, err = revokeOffer(ctx, q, id)
 	case Delivered:
 		err = q.ReleaseRiderSlot(ctx, *order.RiderID) // only the assigned rider gets here
 	}
 	if err != nil {
-		return dbgen.Order{}, fmt.Errorf("after move to %s: %w", to, err)
+		return Change{}, fmt.Errorf("after move to %s: %w", to, err)
 	}
-	return order, nil
+	return change, nil
 }
 
 // check decides whether actor may move order to a status. An owner asking for
@@ -175,15 +190,15 @@ func owns(order dbgen.Order, actor Actor) bool {
 
 // revokeOffer closes the order's pending or accepted offer, if there is one, and
 // gives the rider their slot back.
-func revokeOffer(ctx context.Context, q *dbgen.Queries, orderID uuid.UUID) error {
-	riderID, err := q.RevokeLiveOffer(ctx, orderID)
+func revokeOffer(ctx context.Context, q *dbgen.Queries, orderID uuid.UUID) (*dbgen.Offer, error) {
+	offer, err := q.RevokeLiveOffer(ctx, orderID)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
-	return q.ReleaseRiderSlot(ctx, riderID)
+	return &offer, q.ReleaseRiderSlot(ctx, offer.RiderID)
 }
 
 // AddEvent appends to the order's timeline. from and to are empty for an event

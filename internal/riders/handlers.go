@@ -7,6 +7,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ROKUMATE/tomato-live/internal/auth"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
@@ -19,12 +20,14 @@ var ErrStoreDown = respond.NewError(http.StatusServiceUnavailable, "LOCATION_STO
 
 // Service serves the riders' endpoints.
 type Service struct {
+	pool  *pgxpool.Pool
 	store *Store
+	nudge func()
 }
 
-// NewService returns a Service.
-func NewService(store *Store) *Service {
-	return &Service{store: store}
+// NewService returns a Service. It calls nudge when an order is due for dispatch.
+func NewService(pool *pgxpool.Pool, store *Store, nudge func()) *Service {
+	return &Service{pool: pool, store: store, nudge: nudge}
 }
 
 // Routes adds the endpoints to r, which must already require a token.
@@ -33,6 +36,9 @@ func (s *Service) Routes(r chi.Router) {
 		// RequireSelf alone would let a customer in under their own id.
 		r.Use(auth.RequireRole(auth.Rider, auth.Admin), auth.RequireSelf("id"))
 		r.Post("/location", s.handlePing)
+		r.Get("/offers", s.handleOffers)
+		r.Post("/offers/{offerId}/accept", s.handleAnswer(accepted))
+		r.Post("/offers/{offerId}/decline", s.handleAnswer(declined))
 	})
 }
 

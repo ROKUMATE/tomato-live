@@ -16,6 +16,7 @@ import (
 	"syscall"
 
 	"github.com/ROKUMATE/tomato-live/internal/auth"
+	"github.com/ROKUMATE/tomato-live/internal/dispatch"
 	"github.com/ROKUMATE/tomato-live/internal/evalhooks"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi"
 	"github.com/ROKUMATE/tomato-live/internal/orders"
@@ -85,6 +86,11 @@ func serve(ctx context.Context) error {
 
 	locations := riders.NewStore(rdb, "", clock.System, cfg.OfflineAfter)
 	background.Go(func() { locations.RunSweeper(ctx) })
+	dispatcher := dispatch.New(pool, locations, dispatch.Config{
+		Workers: cfg.DispatchWorkers, OfferTTL: cfg.OfferTTL,
+		Radius: cfg.DispatchRadius, MaxRadius: cfg.DispatchMaxRadius,
+	})
+	background.Go(func() { dispatcher.Run(ctx) })
 
 	// Listen first: the mock payment provider needs our own address.
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.HTTPAddr)
@@ -93,18 +99,21 @@ func serve(ctx context.Context) error {
 	}
 	deps := httpapi.Deps{
 		Auth:   accounts,
-		Orders: orders.NewService(pool, cfg.EvalMode),
+		Orders: orders.NewService(pool, cfg.EvalMode, dispatcher.Nudge),
 		Payments: payments.NewService(pool, payments.Config{
 			Secret:     cfg.WebhookSecret,
 			AutoAccept: cfg.AutoAcceptOnPayment,
 			WebhookURL: localURL(ln) + "/api/payments/webhook",
 		}, clock.System),
-		Riders:       riders.NewService(locations),
+		Riders:       riders.NewService(pool, locations, dispatcher.Nudge),
 		MockPayments: cfg.MockPayments,
 		Ready: []httpapi.Dependency{
 			{Name: "postgres", Ping: pool.Ping},
 			{Name: "redis", Ping: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
 		},
+	}
+	if cfg.DispatchWorkers == 0 {
+		slog.Warn("DISPATCH_WORKERS is 0: another copy of the app has to dispatch the orders")
 	}
 	if cfg.MockPayments {
 		slog.Warn("MOCK_PAYMENTS is on: customers can pay for their orders without money")

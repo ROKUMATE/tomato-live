@@ -298,6 +298,75 @@ paths:
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/LocationsDown'}
 
+  /api/riders/{id}/offers:
+    parameters:
+      - {$ref: '#/components/parameters/RiderID'}
+    get:
+      tags: [riders]
+      operationId: listOffers
+      summary: Offers the rider can still answer
+      description: |
+        Poll it every second or so. An offer disappears once it is answered, cancelled, or 30 seconds old.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Open offers, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [offers]
+                properties:
+                  offers:
+                    type: array
+                    items: {$ref: '#/components/schemas/Offer'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /api/riders/{id}/offers/{offerId}/accept:
+    parameters:
+      - {$ref: '#/components/parameters/RiderID'}
+      - {$ref: '#/components/parameters/OfferID'}
+    post:
+      tags: [riders]
+      operationId: acceptOffer
+      summary: Take the order
+      description: |
+        The order's `rider_id` becomes this rider, who then moves it to PICKED_UP and DELIVERED.
+        Repeating a successful accept returns the same answer. The database clock decides what is too late.
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/OfferAnswer'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/OfferNotFound'}
+        '409': {$ref: '#/components/responses/OfferClosed'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /api/riders/{id}/offers/{offerId}/decline:
+    parameters:
+      - {$ref: '#/components/parameters/RiderID'}
+      - {$ref: '#/components/parameters/OfferID'}
+    post:
+      tags: [riders]
+      operationId: declineOffer
+      summary: Leave the order to another rider
+      description: |
+        The next rider gets the offer at once. This rider is asked again only if nobody else is free,
+        after 15 seconds. Repeating a decline returns the same answer.
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/OfferAnswer'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/OfferNotFound'}
+        '409': {$ref: '#/components/responses/OfferClosed'}
+        '500': {$ref: '#/components/responses/Internal'}
+
   /api/restaurants:
     get:
       tags: [orders]
@@ -528,6 +597,11 @@ components:
       required: true
       description: The rider's user id
       schema: {type: string, format: uuid}
+    OfferID:
+      name: offerId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
     Limit:
       name: limit
       in: query
@@ -568,6 +642,30 @@ components:
               request_id: 7b0c7a54-4c5c-4a0e-9a55-0d6f3c1c2f11
     BodyTooLarge:
       description: '`BODY_TOO_LARGE`: the body is larger than 1 MB'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    OfferAnswer:
+      description: The answered offer
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [offer_id, order_id, status, answered_at]
+            properties:
+              offer_id: {type: string, format: uuid}
+              order_id: {type: string, format: uuid}
+              status: {type: string, enum: [ACCEPTED, DECLINED]}
+              answered_at: {type: string, format: date-time}
+    OfferNotFound:
+      description: '`OFFER_NOT_FOUND`: this rider never had such an offer'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    OfferClosed:
+      description: |
+        `OFFER_EXPIRED`: the 30 seconds are over.
+        `OFFER_NOT_AVAILABLE`: the offer was answered the other way, or the order was cancelled
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
@@ -727,6 +825,17 @@ components:
               id: {type: string}
               name: {type: string}
               price: {$ref: '#/components/schemas/Money'}
+
+    Offer:
+      type: object
+      required: [offer_id, order_id, expires_at, distance_m, pickup, dropoff]
+      properties:
+        offer_id: {type: string, format: uuid}
+        order_id: {type: string, format: uuid}
+        expires_at: {type: string, format: date-time}
+        distance_m: {type: integer, description: Metres from the rider to the restaurant when the offer was made}
+        pickup: {$ref: '#/components/schemas/Point'}
+        dropoff: {$ref: '#/components/schemas/Point'}
 
     WebhookResult:
       type: object

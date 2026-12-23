@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -25,11 +26,13 @@ import (
 type Service struct {
 	pool     *pgxpool.Pool
 	evalMode bool
+	nudge    func()
 }
 
 // NewService returns a Service. evalMode makes it trust prices sent by clients.
-func NewService(pool *pgxpool.Pool, evalMode bool) *Service {
-	return &Service{pool: pool, evalMode: evalMode}
+// It calls nudge when an order is due for dispatch.
+func NewService(pool *pgxpool.Pool, evalMode bool, nudge func()) *Service {
+	return &Service{pool: pool, evalMode: evalMode, nudge: nudge}
 }
 
 // Routes adds the endpoints to r, which must already require a token.
@@ -194,17 +197,23 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		}.Err())
 		return
 	}
-	var order dbgen.Order
+	var change Change
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		order, err = Transition(ctx, tx, id, to, actorFrom(r))
+		change, err = Transition(ctx, tx, id, to, actorFrom(r))
 		return err
 	})
 	if err != nil {
 		respond.Error(ctx, w, err)
 		return
 	}
-	respond.JSON(ctx, w, http.StatusOK, toResponse(order))
+	if to == Ready {
+		s.nudge() // only now can a worker see the job
+	}
+	if change.Revoked != nil {
+		LogOffer(ctx, slog.Default(), change.Order, *change.Revoked)
+	}
+	respond.JSON(ctx, w, http.StatusOK, toResponse(change.Order))
 }
 
 type restaurantResponse struct {

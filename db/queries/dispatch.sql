@@ -1,0 +1,96 @@
+-- The dispatch protocol: ARCHITECTURE section 7. Lock the order before anything
+-- else here but LeaseJob, and touch at most one rider per transaction.
+
+-- LeaseJob takes the due order that has waited longest, and hides it from the
+-- other workers for a while. If this worker dies, the lease runs out.
+-- name: LeaseJob :one
+UPDATE dispatch_jobs SET run_at = clock_timestamp() + make_interval(secs => @lease_seconds::float8)
+WHERE order_id = (
+    SELECT order_id FROM dispatch_jobs
+    WHERE run_at <= clock_timestamp()
+    ORDER BY ready_at
+    LIMIT 1
+    FOR UPDATE SKIP LOCKED)
+RETURNING order_id;
+
+-- name: DeleteJob :exec
+DELETE FROM dispatch_jobs WHERE order_id = @order_id;
+
+-- name: ScheduleJob :execrows
+UPDATE dispatch_jobs SET run_at = @run_at WHERE order_id = @order_id;
+
+-- name: RunJobNow :exec
+UPDATE dispatch_jobs SET run_at = clock_timestamp() WHERE order_id = @order_id;
+
+-- RetryJob tries again on the next whole second. Every waiting order then comes
+-- due at the same moment, so that LeaseJob can take the longest-waiting one first.
+-- name: RetryJob :exec
+UPDATE dispatch_jobs SET run_at = date_trunc('second', clock_timestamp()) + interval '1 second'
+WHERE order_id = @order_id;
+
+-- WaitForOffer sleeps the job until the order's pending offer runs out. It
+-- returns 0 when there is no such offer.
+-- name: WaitForOffer :execrows
+UPDATE dispatch_jobs j SET run_at = f.expires_at
+FROM offers f
+WHERE j.order_id = @order_id AND f.order_id = j.order_id AND f.status = 'PENDING';
+
+-- name: ExpireOffer :one
+UPDATE offers SET status = 'EXPIRED'
+WHERE order_id = @order_id AND status = 'PENDING' AND expires_at <= clock_timestamp()
+RETURNING *;
+
+-- name: HasLiveOffer :one
+SELECT EXISTS (SELECT 1 FROM offers WHERE order_id = @order_id AND status IN ('PENDING', 'ACCEPTED'));
+
+-- FreeRiders keeps the riders who have room. Somebody who declined this order or
+-- let it time out is left out for a while, and marked as refused after that.
+-- name: FreeRiders :many
+SELECT r.id, EXISTS (SELECT 1 FROM offers f WHERE f.order_id = @order_id AND f.rider_id = r.id) AS refused
+FROM riders r
+WHERE r.id = ANY (@rider_ids::uuid[])
+  AND r.load < r.capacity
+  AND NOT EXISTS (
+      SELECT 1 FROM offers f
+      WHERE f.order_id = @order_id AND f.rider_id = r.id
+        AND COALESCE(f.responded_at, f.expires_at) > clock_timestamp() - make_interval(secs => @reoffer_seconds::float8));
+
+-- ReserveSlot returns 0 when the rider is full. Postgres checks the condition
+-- again after waiting for another transaction, so the last slot goes to one order.
+-- name: ReserveSlot :execrows
+UPDATE riders SET load = load + 1 WHERE id = @id AND load < capacity;
+
+-- name: CreateOffer :one
+INSERT INTO offers (order_id, rider_id, distance_m, expires_at)
+VALUES (@order_id, @rider_id, @distance_m, clock_timestamp() + make_interval(secs => @ttl_seconds::float8))
+RETURNING *;
+
+-- AddNoRiderEvent returns 0 when the order already has this event since its last
+-- offer: one per waiting spell, not one per retry.
+-- name: AddNoRiderEvent :execrows
+INSERT INTO order_events (order_id, type, actor_role)
+SELECT @order_id, 'no_rider_available', 'dispatch'
+WHERE NOT EXISTS (
+    SELECT 1 FROM order_events e
+    WHERE e.order_id = @order_id AND e.type = 'no_rider_available'
+      AND e.at > COALESCE((SELECT max(f.created_at) FROM offers f WHERE f.order_id = @order_id), '-infinity'));
+
+-- name: ListRiderOffers :many
+SELECT f.id, f.order_id, f.expires_at, f.distance_m, o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
+FROM offers f
+JOIN orders o ON o.id = f.order_id
+WHERE f.rider_id = @rider_id AND f.status = 'PENDING' AND f.expires_at > clock_timestamp()
+ORDER BY f.created_at, f.id;
+
+-- name: GetRiderOffer :one
+SELECT * FROM offers WHERE id = @id AND rider_id = @rider_id;
+
+-- AnswerOffer returns no row when it is too late. The database clock decides
+-- that, whether or not a worker has expired the offer yet.
+-- name: AnswerOffer :one
+UPDATE offers SET status = @status, responded_at = clock_timestamp()
+WHERE id = @id AND rider_id = @rider_id AND status = 'PENDING' AND expires_at > clock_timestamp()
+RETURNING *;
+
+-- name: AssignRider :execrows
+UPDATE orders SET rider_id = @rider_id WHERE id = @id AND status = 'READY' AND rider_id IS NULL;

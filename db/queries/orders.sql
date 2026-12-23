@@ -52,12 +52,12 @@ VALUES (@order_id, @type, @from_status, @to_status, @actor_role, @actor_id, @dat
 INSERT INTO dispatch_jobs (order_id, ready_at)
 SELECT id, ready_at FROM orders WHERE id = @order_id;
 
--- RevokeLiveOffer returns the rider whose slot must be released, or no row when
+-- RevokeLiveOffer returns the offer whose rider gets the slot back, or no row when
 -- the order has no live offer. The index one_live_offer allows at most one.
 -- name: RevokeLiveOffer :one
 UPDATE offers SET status = 'REVOKED', responded_at = clock_timestamp()
 WHERE order_id = @order_id AND status IN ('PENDING', 'ACCEPTED')
-RETURNING rider_id;
+RETURNING *;
 
 -- name: ReleaseRiderSlot :exec
 UPDATE riders SET load = load - 1 WHERE id = @id;
