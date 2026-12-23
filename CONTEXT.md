@@ -4,16 +4,19 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Steps 1 (foundation) and 2 (orders, payments, eval actors) are built. Step 2 is on branch `step-2-orders-payments`. Rider locations, dispatch, tracking and support don't exist yet: those packages hold only a `doc.go`.
+Steps 1 (foundation), 2 (orders, payments, eval actors) and 3 (rider locations, dispatch) are built. Step 3 is on branch `step-3-dispatch`. Tracking (M5) and support (M7) don't exist yet: those packages hold only a `doc.go`.
 
 Working:
 - Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
-- **Orders** (`internal/orders`): idempotent create, reads, lists, restaurants with menus. `orders.Transition` is the only code that changes a status. READY writes a `dispatch_jobs` row, which nothing consumes yet.
+- **Orders** (`internal/orders`): idempotent create, reads, lists, restaurants with menus. `orders.Transition` is the only code that changes a status.
 - **Payments** (`internal/payments`): signed webhook, and a mock provider that calls it over HTTP.
-- **Eval actors** (`internal/evalhooks`), only with `EVAL_MODE=true`. `STEP 3 HOOK` marks where to seed rider locations.
-- CI: lint, sqlc check, tests with `-race`, build, `make dev`, and `make contract FINISHED_ONLY=1`.
+- **Riders** (`internal/riders`): pings into Redis by a Lua script, nearest search, sweeper; list, accept and decline offers.
+- **Dispatch** (`internal/dispatch`): the worker of ARCHITECTURE section 7. `steps.go` holds one function per transaction, `search.go` the choice of riders, `dispatch.go` the loop.
+- **Eval actors** (`internal/evalhooks`), only with `EVAL_MODE=true`. Riders are placed within 1 km of `near`.
+- **Race suite** in `test/race` (G1), two copies of the app on one database. `make race` runs it 20 times.
+- CI: lint, sqlc check, tests with `-race`, the race suite 3 times, build, `make dev`, and `make contract FINISHED_ONLY=1`.
 
-`make contract` without that flag stays red until every brief requirement has a behaviour test. `make race` and `make sim` still exit non-zero: there is nothing to run.
+`make contract` without that flag stays red until M5 and M7 have behaviour tests. `make sim` still exits non-zero: the simulator (G2) isn't written.
 
 ## Decisions
 
@@ -21,9 +24,18 @@ Working:
 - **Order of checks on a status change:** not yours 403, then impossible move 409, then wrong role 403, then unpaid 409.
 - **Request hash** covers the whole JSON body, even fields we ignore, but not spacing or key order. A replay is looked up before pricing, so a menu change can't break a retry.
 - **Default menu price** is that of the menu's first dish. An item given by name takes the client's price in EVAL_MODE, and the menu's otherwise.
-- **A `delivery_address` sent as text** is ignored and the stored address is used (the user's choice). With neither, 400. The code also does this for text in `dropoff`, `delivery_location` and `drop`, which the user has not decided: open question.
+- **An address sent as text** in `delivery_address` is ignored and the stored address is used. In `dropoff`, `delivery_location` or `drop` it is a 400, or ignored in EVAL_MODE (the user's choice).
+- **A numeric `id` in an order item** stands for its digits. Clients may send ids of their own there, which used to be ignored.
 - **Menus** come from an optional `menu` at registration (the user's choice). The server numbers the dishes `m1`, `m2`…
-- **Cancelling leaves the dispatch job** for the worker to delete, as section 7 step A says.
+- **Cancelling and accepting leave the dispatch job** for the worker to delete, as section 7 step A says.
+- **Waiting orders retry on the next whole second (changed ARCHITECTURE section 7, step B.5; the user's choice).** With "+1s" each one kept its own phase, so `ORDER BY ready_at` had nothing to compare and a newer order could take the slot an older one was waiting for. `TestLongestWaitingOrderGoesFirst`.
+- **The search goes on past 50 riders while it sees only seeded ones** (section 6). `TestCandidatesBehindACrowd`.
+- **Refused beats seeded:** a rider who declined or missed this order ranks after a seeded rider who has not had it. Section 7 says to skip them while anyone else is available.
+- **`no_rider_available` once per waiting spell** is decided by a query, from the last offer's time. No extra column.
+- **`rider:{id}` has no hash until the first real ping.** M5 must handle an assigned rider without one: seeded riders can accept without ever pinging.
+- **Pings need the role rider or admin**, not only the right id, or a customer could appear on the map under their own id.
+- **Postgres ends transactions idle for 10s** (`pg.Connect`), so a host that vanishes can't hold an order's lock.
+- **Every Redis call has a time limit** (`ContextTimeoutEnabled` in `platform/redis`). Without it, a Redis that hangs held `/api/eval/actors` for over 40s.
 - **Mock payments** use event id `evt_mock_<order id>`, so paying twice is a replay. The route exists only with `MOCK_PAYMENTS=true` (off in code, on in `.env.example`), because it lets customers pay without money. The judges' deployment needs it on. Found by the security review.
 - **Lists** use `limit` and an opaque `cursor`, and need a token.
 - **Register:** restaurants must send `location`. Admins come only from `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
@@ -33,7 +45,10 @@ Working:
 
 ## Known gaps
 
-- PICKED_UP and DELIVERED are tested in process with a rider assigned in the database. Over HTTP they need dispatch, so their contract test belongs to M4.
+- **READY orders are never dropped, also those left over from an earlier test run.** They have waited longest, so they go first, and take the riders of the next run if it is in the same place. Wipe the database before the judges' run. The contract tests avoid it by giving each city a random place.
+- **Too many waiting orders starve new ones.** Every waiting order is retried every second, the longest-waiting first, so they use the workers up. Measured with one copy, 8 workers, Docker on a laptop, and no rider near the waiting orders: a new order was offered within 0.12s with 300 waiting and 0.3s with 1,000, but not within 20s with 2,000. More `DISPATCH_WORKERS` or another copy move the limit. The real fix is to back off for orders that have waited for minutes, which changes "every second, forever": the user's decision.
+- Nothing is published to Redis when an order changes. M5 needs `order:{id}`, after the commit.
+- The race test that restarts Redis needs Docker. It is skipped when `TEST_REDIS_URL` is set.
 - `promised_at` is never set. The ETA step needs to decide it, and "why is it late?" depends on it.
 - Menus can't be changed after registration.
 - Tokens can't be revoked. No rate limits yet (section 11).
@@ -41,4 +56,4 @@ Working:
 
 ## What's next
 
-Step 3: rider locations (M3) and dispatch (M4). The ping script, offline detection, the worker of section 7, the offers endpoints, seeding at `STEP 3 HOOK`, and the real race suite in `test/race`. `offerOnce` in `internal/httpapi/orders_test.go` is a stand-in for the worker: replace it.
+Step 4: live tracking and ETA (M5), ARCHITECTURE section 8. Publish `order:{id}` after the commit of every transition, assignment, expiry and cancellation. `rider:{id}:loc` is already published by every ping, and the channel carries the store's key prefix.
