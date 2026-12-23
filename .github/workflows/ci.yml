@@ -48,5 +48,7 @@ jobs:
           curl -fsS http://localhost:8080/healthz
           curl -fsS http://localhost:8080/readyz
           curl -fsS http://localhost:8080/docs | grep -q swagger-ui
+      # Requirements that are still pending(...) are skipped, and the rest must pass.
+      - run: make contract FINISHED_ONLY=1
       - if: failure()
         run: docker compose logs
