@@ -220,6 +220,17 @@ func TestTwoEventsPerOrderInParallelDoNotDeadlock(t *testing.T) {
 	}
 }
 
+func TestMockPayDoesNotExistUnlessTurnedOn(t *testing.T) {
+	t.Parallel()
+	a := newAPIWith(t, options{mockPayOff: true})
+	c := a.city(t, 0, 1, 1)
+	o := a.newOrder(t, c.Customers[0], c.Restaurants[0].ID)
+	rec := a.do(t, "POST", "/api/payments/mock/pay", `{"order_id":"`+o.ID.String()+`"}`, c.Customers[0].Token)
+	assertError(t, rec, http.StatusNotFound, "NOT_FOUND")
+	a.assertPaid(t, o.ID, "PLACED", "PENDING", 0)
+	a.pay(t, "evt_1", o, http.StatusOK) // the real webhook does not depend on it
+}
+
 func TestMockPay(t *testing.T) {
 	t.Parallel()
 	a := newAPI(t)

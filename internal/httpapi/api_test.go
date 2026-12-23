@@ -44,6 +44,7 @@ type api struct {
 
 type options struct {
 	evalOff      bool
+	mockPayOff   bool
 	manualAccept bool // a payment does not accept the order
 }
 
@@ -71,6 +72,7 @@ func newAPIWith(t *testing.T, o options) *api {
 			AutoAccept: !o.manualAccept,
 			WebhookURL: a.server.URL + "/api/payments/webhook",
 		}, clock.System),
+		MockPayments: !o.mockPayOff,
 		Ready: []httpapi.Dependency{
 			{Name: "postgres", Ping: pool.Ping},
 			{Name: "redis", Ping: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},

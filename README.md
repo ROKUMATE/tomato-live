@@ -26,7 +26,9 @@ Place an order with the customer's token and an `Idempotency-Key`, pay with `POS
 
 **Never use `EVAL_MODE` in production.** Anyone can create accounts, and the server trusts the prices that clients send, so a customer could order anything for ₹1. With it off, every price comes from the restaurant's menu.
 
-If your `.env` is from before orders existed, copy `WEBHOOK_SECRET` and `EVAL_MODE` into it from `.env.example`.
+**The same goes for `MOCK_PAYMENTS`**, which lets customers pay for their orders without money. Use a private `WEBHOOK_SECRET` as well: the one in `.env.example` is public.
+
+If your `.env` is from before orders existed, copy `WEBHOOK_SECRET`, `EVAL_MODE` and `MOCK_PAYMENTS` into it from `.env.example`.
 
 ## Work on it
 
