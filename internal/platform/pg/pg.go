@@ -58,6 +58,16 @@ func Migrator(url string) (*goose.Provider, error) {
 // IsUniqueViolation reports whether err is a unique violation of the named
 // constraint or index.
 func IsUniqueViolation(err error, constraint string) bool {
+	return violates(err, "23505", constraint)
+}
+
+// IsForeignKeyViolation reports whether err is a violation of the named foreign
+// key.
+func IsForeignKeyViolation(err error, constraint string) bool {
+	return violates(err, "23503", constraint)
+}
+
+func violates(err error, code, constraint string) bool {
 	var pgErr *pgconn.PgError
-	return errors.As(err, &pgErr) && pgErr.Code == "23505" && pgErr.ConstraintName == constraint
+	return errors.As(err, &pgErr) && pgErr.Code == code && pgErr.ConstraintName == constraint
 }

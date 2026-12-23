@@ -21,6 +21,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/menu"
 	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
 	"github.com/ROKUMATE/tomato-live/internal/platform/money"
+	"github.com/ROKUMATE/tomato-live/internal/platform/pg"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
 )
 
@@ -100,8 +101,13 @@ func (in itemRequest) validate(field string, problems respond.Fields) draftItem 
 	if item.menuItemID == "" && item.name == "" {
 		problems[field] = "must have a menu_item_id or a name"
 	}
-	if utf8.RuneCountInString(item.name) > maxNameRunes || strings.ContainsFunc(item.name, unicode.IsControl) {
-		problems[field+".name"] = "must be at most 200 characters"
+	// In eval mode an unknown menu_item_id is stored as the name, so both have the
+	// same limits. Postgres refuses a NUL in jsonb.
+	if badText(item.menuItemID) {
+		problems[field+".menu_item_id"] = "must be at most 200 characters, with no control characters"
+	}
+	if badText(item.name) {
+		problems[field+".name"] = "must be at most 200 characters, with no control characters"
 	}
 	if q := first(in.Quantity, in.Qty); q != nil {
 		item.quantity = *q
@@ -121,6 +127,10 @@ func (in itemRequest) validate(field string, problems respond.Fields) draftItem 
 		break
 	}
 	return item
+}
+
+func badText(s string) bool {
+	return utf8.RuneCountInString(s) > maxNameRunes || strings.ContainsFunc(s, unicode.IsControl)
 }
 
 // dropoff returns nil when the client gave no coordinates. An address sent as
@@ -203,6 +213,8 @@ var (
 		"This Idempotency-Key was already used for a different order")
 	errRestaurantNotFound = respond.NewError(http.StatusNotFound, "RESTAURANT_NOT_FOUND",
 		"There is no restaurant with this id")
+	errCustomerGone = respond.NewError(http.StatusUnauthorized, "INVALID_TOKEN",
+		"The account of this token no longer exists")
 )
 
 func validKey(key string) bool {
@@ -265,6 +277,10 @@ func (s *Service) create(ctx context.Context, customer uuid.UUID, key string, bo
 	if errors.Is(err, pgx.ErrNoRows) { // the other request won
 		order, err = s.byKey(ctx, customer, key, hash)
 		return order, err == nil, err
+	}
+	// A token outlives its user when the database is wiped.
+	if pg.IsForeignKeyViolation(err, "orders_customer_id_fkey") {
+		return dbgen.Order{}, false, errCustomerGone
 	}
 	if err != nil {
 		return dbgen.Order{}, false, fmt.Errorf("create order: %w", err)
