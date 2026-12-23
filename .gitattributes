@@ -1,0 +1,2 @@
+internal/httpapi/docsui/swagger-ui* linguist-vendored -diff
+internal/platform/pg/dbgen/** linguist-generated

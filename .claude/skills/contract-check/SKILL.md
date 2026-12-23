@@ -1,0 +1,35 @@
+---
+name: contract-check
+description: Run the black-box contract tests against a running server and report every BRIEF.md requirement as pass or fail. Use before finishing a step, after a deploy, or when asked whether the API meets the brief.
+---
+
+# contract-check
+
+Checks a running server the way the judges will: over HTTP only.
+
+## Run
+
+1. Pick the target. `BASE_URL` defaults to `http://localhost:8080`. If the user names a deployment, use that.
+2. Check it is up: `curl -fsS "$BASE_URL/readyz"`. If it isn't, and the target is localhost, run `make dev`. If it still isn't, stop and say so. Don't report results for a server you couldn't reach.
+3. Run `make contract BASE_URL=<target>` and keep the full output.
+
+## Report
+
+One row per requirement, in brief order: M1 to M7, the contract endpoints, the test hooks, G1, G2.
+
+| Requirement | Result | Evidence |
+|---|---|---|
+| M1 Auth and roles | pass / FAIL | subtest name, or the failing assertion |
+
+- Result comes from the matching `TestBrief/<id>_...` subtest and nothing else.
+- A requirement whose test says "not implemented" or "no behaviour test yet" is a FAIL.
+- A requirement with no subtest is a FAIL with "no contract test" as evidence.
+- G1 and G2 can't be seen over HTTP. Take them from the `race-check` skill, or write "not run".
+- Finish with the target URL, the date and the pass count.
+
+## Rules for test/contract
+
+- Black-box HTTP only. No imports from `internal/`, no database or Redis access.
+- Use the exact paths, headers and field names from `docs/BRIEF.md`.
+- Each run creates its own data, so it is safe to repeat against a deployment.
+- When a step implements a requirement, replace its `pending(...)` entry with a real behaviour test in the same commit.

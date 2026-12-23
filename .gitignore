@@ -1,0 +1,10 @@
+/bin/
+.env
+.env.*
+!.env.example
+*.test
+*.out
+.DS_Store
+node_modules/
+/.claude/worktrees/
+/.claude/settings.local.json
