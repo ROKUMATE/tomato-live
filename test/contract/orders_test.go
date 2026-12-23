@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math/rand/v2"
 	"net/http"
 	"strings"
 	"testing"
@@ -23,7 +24,17 @@ type account struct {
 	Capacity int    `json:"capacity"`
 }
 
+type point struct {
+	Lat float64 `json:"lat"`
+	Lng float64 `json:"lng"`
+}
+
+// north returns the point that many metres north of p.
+func (p point) north(metres float64) point { return point{p.Lat + metres/111_320, p.Lng} }
+
 type city struct {
+	near point // the restaurants are within 1 km of it
+
 	Riders      []account `json:"riders"`
 	Restaurants []account `json:"restaurants"`
 	Customers   []account `json:"customers"`
@@ -37,16 +48,21 @@ type order struct {
 
 func unique(prefix string) string { return fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano()) }
 
+// newCity creates accounts somewhere on earth. Every city gets a place of its own,
+// or the riders of one test would be offered the orders that another left behind.
 func newCity(t *testing.T, riders, restaurants, customers int) city {
 	t.Helper()
+	near := point{rand.Float64()*120 - 60, rand.Float64()*358 - 179} //nolint:gosec // any place will do
 	res := call(t, "POST", "/api/eval/actors", "", map[string]any{
 		"riders": riders, "restaurants": restaurants, "customers": customers,
-		"near": map[string]float64{"lat": 12.9716, "lng": 77.5946}, "rider_capacity": 2,
+		"near": near, "rider_capacity": 2,
 	})
 	if res.status == http.StatusNotFound {
 		t.Fatal("POST /api/eval/actors is a 404: is EVAL_MODE on?")
 	}
-	return parse[city](t, res, http.StatusCreated)
+	c := parse[city](t, res, http.StatusCreated)
+	c.near = near
+	return c
 }
 
 func parse[T any](t *testing.T, res response, status int) T {
@@ -63,7 +79,7 @@ func (c city) orderBody(quantity int) map[string]any {
 	return map[string]any{
 		"restaurant_id": c.Restaurants[0].ID,
 		"items":         []map[string]any{{"name": "Masala Dosa", "quantity": quantity, "price": 120.5}},
-		"dropoff":       map[string]float64{"lat": 12.98, "lng": 77.6},
+		"dropoff":       c.near.north(1500),
 	}
 }
 
@@ -128,8 +144,7 @@ func evalActors(t *testing.T) {
 	}
 }
 
-// PICKED_UP and DELIVERED need an assigned rider, so they belong to the test of
-// M4_dispatch.
+// PICKED_UP and DELIVERED need an assigned rider, so M4_dispatch tests them.
 func orderStateMachine(t *testing.T) {
 	c := newCity(t, 1, 1, 2)
 	restaurant, customer := c.Restaurants[0].Token, c.Customers[0].Token
