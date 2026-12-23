@@ -59,7 +59,7 @@ func (c *crowd) ride(at map[actor]geo.Point) {
 
 func (c *crowd) work(ctx context.Context, wg *sync.WaitGroup, rider actor, place geo.Point) {
 	seen := map[uuid.UUID]bool{}
-	var pinged time.Time
+	pinged := time.Now().Add(-jitter(c.pingEvery)) // not all at once
 	for ctx.Err() == nil {
 		if time.Since(pinged) >= c.pingEvery {
 			pinged = time.Now()
@@ -71,7 +71,9 @@ func (c *crowd) work(ctx context.Context, wg *sync.WaitGroup, rider actor, place
 				wg.Go(func() { c.handle(rider, o) })
 			}
 		}
-		time.Sleep(20*time.Millisecond + jitter(20*time.Millisecond))
+		// Polling faster only adds load. A hundred riders at 20ms kept a small CI
+		// machine so busy that the workers ran out of time.
+		time.Sleep(100*time.Millisecond + jitter(100*time.Millisecond))
 	}
 }
 

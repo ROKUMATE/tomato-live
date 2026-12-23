@@ -2,6 +2,7 @@ package race
 
 import (
 	"context"
+	"errors"
 	"math/rand/v2"
 	"net/http"
 	"slices"
@@ -23,18 +24,26 @@ func TestEverybodyAtOnce(t *testing.T) {
 		cancels              = 15
 		total                = hotspots * perHotspot
 	)
-	w := newWorld(t, options{workers: 10, offerTTL: 600 * time.Millisecond, reofferAfter: 300 * time.Millisecond})
+	w := newWorld(t, options{
+		workers: 10, offerTTL: 600 * time.Millisecond, reofferAfter: 300 * time.Millisecond,
+		// The race detector makes a small machine so slow that a worker can need more
+		// than the usual 5s for one order. It would give up and log an error, and that
+		// is not what this test is about. The tests of dying workers cover lapsed leases.
+		lease: 30 * time.Second,
+	})
 	type job struct {
 		id         uuid.UUID
 		restaurant actor
 	}
 	var jobs []job
+	restaurants := map[uuid.UUID]actor{} // by order
 	places := map[actor]geo.Point{}
 	for i := range hotspots {
 		centre := north(float64(i) * 1500)
 		restaurant := w.restaurant(centre)
 		for _, id := range w.accepted(restaurant, perHotspot) {
 			jobs = append(jobs, job{id, restaurant})
+			restaurants[id] = restaurant
 		}
 		for range ridersEach {
 			places[w.rider(capacity)] = centre.RandomWithin(800)
@@ -46,6 +55,7 @@ func TestEverybodyAtOnce(t *testing.T) {
 	riders := w.newCrowd()
 	riders.ignore, riders.lastGasp = 0.12, 0.12
 	riders.ridesFor = 300 * time.Millisecond
+	riders.pingEvery = 5 * time.Second // as in the brief
 	// 285 orders need a rider and there are 200 slots, so without deliveries some
 	// order must find nobody free.
 	riders.departure = make(chan struct{})
@@ -69,17 +79,31 @@ func TestEverybodyAtOnce(t *testing.T) {
 	}()
 	cancelling := make(chan int)
 	go func() {
-		done := 0
+		done, next := 0, 0
 		order := rand.Perm(total) //nolint:gosec // which orders are cancelled
-		for _, i := range order {
-			if done == cancels {
-				break
-			}
+		for deadline := began.Add(30 * time.Second); done < cancels && time.Now().Before(deadline); {
 			time.Sleep(jitter(80 * time.Millisecond))
-			switch code := w.setStatus(jobs[i].id, "CANCELLED", jobs[i].restaurant.Token); code {
+			// A third are any order, READY or not. The others have an offer that is
+			// being answered, or a rider on the way.
+			id := jobs[order[next%total]].id
+			next++
+			if done%3 != 0 {
+				err := w.pool.QueryRow(context.Background(), `
+					SELECT o.id FROM orders o JOIN offers f ON f.order_id = o.id
+					WHERE o.status = 'READY' AND f.status IN ('PENDING', 'ACCEPTED')
+					ORDER BY random() LIMIT 1`).Scan(&id)
+				if errors.Is(err, pgx.ErrNoRows) {
+					continue
+				}
+				if err != nil {
+					t.Errorf("pick an order to cancel: %v", err)
+					break
+				}
+			}
+			switch code := w.setStatus(id, "CANCELLED", restaurants[id].Token); code {
 			case http.StatusOK:
 				done++
-			case http.StatusConflict: // picked up already
+			case http.StatusConflict: // picked up or cancelled already
 			default:
 				t.Errorf("CANCELLED: got %d", code)
 			}
@@ -130,7 +154,7 @@ func TestEverybodyAtOnce(t *testing.T) {
 	// Without these the run was too gentle to prove anything.
 	for what, n := range map[string]int{
 		"expired offers": expired, "late accepts": int(riders.late.Load()), "accepts just in time": int(riders.inTimeAtLast.Load()),
-		"orders that found nobody free": waited, "full riders": max(0, peak-capacity+1), "checks during the run": checks,
+		"offers revoked by a cancellation": revoked, "orders that found nobody free": waited, "full riders": max(0, peak-capacity+1), "checks during the run": checks,
 	} {
 		if n == 0 {
 			t.Errorf("the run had no %s, so it proves nothing", what)
