@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ROKUMATE/tomato-live/internal/auth"
+	"github.com/ROKUMATE/tomato-live/internal/dispatch"
 	"github.com/ROKUMATE/tomato-live/internal/evalhooks"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
@@ -42,14 +44,17 @@ type api struct {
 	server *httptest.Server
 	pool   *pgxpool.Pool
 	store  *riders.Store
-	auth   *auth.Service
-	tokens *auth.Tokens
+	// dispatcher does nothing until a test calls RunOnce or Run.
+	dispatcher *dispatch.Dispatcher
+	auth       *auth.Service
+	tokens     *auth.Tokens
 }
 
 type options struct {
 	evalOff      bool
 	mockPayOff   bool
 	manualAccept bool                       // a payment does not accept the order
+	offerTTL     time.Duration              // 30s when 0
 	redisVia     func(server string) string // returns the address to use instead
 }
 
@@ -72,7 +77,10 @@ func newAPIWith(t *testing.T, o options) *api {
 	tokens := auth.NewTokens(secret, clock.System)
 	accounts := auth.NewService(pool, tokens)
 	store := riders.NewStore(rdb, testkit.RedisPrefix(), clock.System, time.Minute)
-	a := &api{pool: pool, store: store, auth: accounts, tokens: tokens}
+	dispatcher := dispatch.New(pool, store, dispatch.Config{
+		Workers: 8, OfferTTL: cmp.Or(o.offerTTL, 30*time.Second), Radius: 5000, MaxRadius: 8000,
+	})
+	a := &api{pool: pool, store: store, dispatcher: dispatcher, auth: accounts, tokens: tokens}
 	a.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.router.ServeHTTP(w, r)
 	}))
@@ -80,13 +88,13 @@ func newAPIWith(t *testing.T, o options) *api {
 
 	deps := httpapi.Deps{
 		Auth:   accounts,
-		Orders: orders.NewService(pool, !o.evalOff),
+		Orders: orders.NewService(pool, !o.evalOff, dispatcher.Nudge),
 		Payments: payments.NewService(pool, payments.Config{
 			Secret:     webhookSecret,
 			AutoAccept: !o.manualAccept,
 			WebhookURL: a.server.URL + "/api/payments/webhook",
 		}, clock.System),
-		Riders:       riders.NewService(store),
+		Riders:       riders.NewService(pool, store, dispatcher.Nudge),
 		MockPayments: !o.mockPayOff,
 		Ready: []httpapi.Dependency{
 			{Name: "postgres", Ping: pool.Ping},

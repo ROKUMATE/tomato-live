@@ -300,16 +300,25 @@ func (q *Queries) ReleaseRiderSlot(ctx context.Context, id uuid.UUID) error {
 const revokeLiveOffer = `-- name: RevokeLiveOffer :one
 UPDATE offers SET status = 'REVOKED', responded_at = clock_timestamp()
 WHERE order_id = $1 AND status IN ('PENDING', 'ACCEPTED')
-RETURNING rider_id
+RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at
 `
 
-// RevokeLiveOffer returns the rider whose slot must be released, or no row when
+// RevokeLiveOffer returns the offer whose rider gets the slot back, or no row when
 // the order has no live offer. The index one_live_offer allows at most one.
-func (q *Queries) RevokeLiveOffer(ctx context.Context, orderID uuid.UUID) (uuid.UUID, error) {
+func (q *Queries) RevokeLiveOffer(ctx context.Context, orderID uuid.UUID) (Offer, error) {
 	row := q.db.QueryRow(ctx, revokeLiveOffer, orderID)
-	var rider_id uuid.UUID
-	err := row.Scan(&rider_id)
-	return rider_id, err
+	var i Offer
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.RiderID,
+		&i.Status,
+		&i.DistanceM,
+		&i.CreatedAt,
+		&i.ExpiresAt,
+		&i.RespondedAt,
+	)
+	return i, err
 }
 
 const setOrderStatus = `-- name: SetOrderStatus :one

@@ -694,8 +694,11 @@ func TestCancelReleasesPendingOffer(t *testing.T) {
 	o := a.newOrder(t, c.Customers[0], c.Restaurants[0].ID)
 	a.pay(t, "evt_1", o, http.StatusOK)
 	decode[order](t, a.setStatus(t, o.ID, "READY", c.Restaurants[0].Token), http.StatusOK)
-	if done, err := a.offerOnce(t.Context(), o.ID, rider); err != nil || !done {
-		t.Fatalf("offer: %v, %v", done, err)
+	if worked, err := a.dispatcher.RunOnce(t.Context()); err != nil || !worked {
+		t.Fatalf("dispatch: %v, %v", worked, err)
+	}
+	if n := scan[int](t, a, `SELECT load FROM riders WHERE id = $1`, rider); n != 1 {
+		t.Fatalf("load is %d, so there is no offer to revoke", n)
 	}
 	a.assertInvariants(t)
 
@@ -709,54 +712,33 @@ func TestCancelReleasesPendingOffer(t *testing.T) {
 	a.assertInvariants(t)
 }
 
-// offerOnce stands in for the dispatch worker, which doesn't exist yet: one
-// attempt at step B of ARCHITECTURE section 7. It returns true when there is
-// nothing left to do for this order.
-func (a *api) offerOnce(ctx context.Context, id, rider uuid.UUID) (done bool, err error) {
-	err = pgx.BeginFunc(ctx, a.pool, func(tx pgx.Tx) error {
-		var status string
-		if err := tx.QueryRow(ctx, `SELECT status FROM orders WHERE id = $1 FOR UPDATE`, id).Scan(&status); err != nil {
-			return err
-		}
-		if status != "READY" {
-			done = status == "CANCELLED"
-			return nil
-		}
-		tag, err := tx.Exec(ctx, `UPDATE riders SET load = load + 1 WHERE id = $1 AND load < capacity`, rider)
-		if err != nil || tag.RowsAffected() == 0 {
-			return err
-		}
-		_, err = tx.Exec(ctx, `INSERT INTO offers (order_id, rider_id, distance_m, expires_at)
-			VALUES ($1, $2, 100, clock_timestamp() + interval '30 seconds')`, id, rider)
-		done = true
-		return err
-	})
-	return done, err
-}
-
-// Cancel, READY and a dispatcher all go for the same order. The restaurant may
-// cancel before and after READY, so every order must end up CANCELLED, whatever
-// came first, with no live offer and no slot still taken.
+// Cancel, READY and the dispatch workers all go for the same order. The
+// restaurant may cancel before and after READY, so every order must end up
+// CANCELLED, whatever came first, with no live offer and no slot still taken.
 func TestCancelRacingReady(t *testing.T) {
-	a := newAPI(t)
+	a := newAPIWith(t, options{offerTTL: 500 * time.Millisecond})
 	c := a.city(t, 10, 1, 1)
 	restaurant := c.Restaurants[0]
+	ctx, stop := context.WithCancel(t.Context())
+	var dispatching sync.WaitGroup
+	dispatching.Go(func() { a.dispatcher.Run(ctx) })
+	defer dispatching.Wait()
+	defer stop()
 
-	const rounds, workers = 200, 8
+	const rounds, atOnce = 200, 8
 	var readyFirst, cancelFirst atomic.Int64
-	next := make(chan int)
+	next := make(chan struct{})
 	var wg sync.WaitGroup
-	for range workers {
+	for range atOnce {
 		wg.Go(func() {
-			for i := range next {
+			for range next {
 				id := a.raceOrder(t, c.Customers[0].ID, restaurant.ID)
 				if id == uuid.Nil {
 					continue
 				}
-				inParallel(3, func(who int) {
-					switch who {
-					case 0:
-						time.Sleep(time.Duration(rand.Int64N(int64(2 * time.Millisecond)))) //nolint:gosec // jitter
+				inParallel(2, func(who int) {
+					if who == 0 {
+						time.Sleep(rand.N(2 * time.Millisecond)) //nolint:gosec // jitter
 						switch rec := a.setStatus(t, id, "READY", restaurant.Token); rec.Code {
 						case http.StatusOK:
 							readyFirst.Add(1)
@@ -765,32 +747,18 @@ func TestCancelRacingReady(t *testing.T) {
 						default:
 							t.Errorf("READY: %d %s", rec.Code, rec.Body)
 						}
-					case 1:
-						time.Sleep(time.Duration(rand.Int64N(int64(4 * time.Millisecond)))) //nolint:gosec // jitter
-						if rec := a.setStatus(t, id, "CANCELLED", restaurant.Token); rec.Code != http.StatusOK {
-							t.Errorf("CANCELLED: %d %s", rec.Code, rec.Body)
-						}
-					case 2:
-						for deadline := time.Now().Add(5 * time.Second); ; {
-							done, err := a.offerOnce(t.Context(), id, c.Riders[i%len(c.Riders)].ID)
-							if err != nil {
-								t.Errorf("offer: %v", err)
-							}
-							if done || err != nil {
-								return
-							}
-							if time.Now().After(deadline) {
-								t.Errorf("order %s never settled", id)
-								return
-							}
-						}
+						return
+					}
+					time.Sleep(rand.N(15 * time.Millisecond)) //nolint:gosec // as above
+					if rec := a.setStatus(t, id, "CANCELLED", restaurant.Token); rec.Code != http.StatusOK {
+						t.Errorf("CANCELLED: %d %s", rec.Code, rec.Body)
 					}
 				})
 			}
 		})
 	}
-	for i := range rounds {
-		next <- i
+	for range rounds {
+		next <- struct{}{}
 	}
 	close(next)
 	wg.Wait()
@@ -806,6 +774,12 @@ func TestCancelRacingReady(t *testing.T) {
 	}
 	a.assertInvariants(t)
 
+	for deadline := time.Now().Add(10 * time.Second); scan[int](t, a, `SELECT count(*) FROM dispatch_jobs`) > 0; {
+		if time.Now().After(deadline) {
+			t.Fatal("the workers left jobs of cancelled orders behind")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
 	revoked := scan[int](t, a, `SELECT count(*) FROM offers WHERE status = 'REVOKED'`)
 	t.Logf("READY won %d, cancel won %d, offers revoked %d", readyFirst.Load(), cancelFirst.Load(), revoked)
 	if revoked == 0 {
