@@ -7,8 +7,27 @@ RETURNING *;
 SELECT * FROM users WHERE email = @email;
 
 -- name: CreateRestaurant :exec
-INSERT INTO restaurants (id, lat, lng, prep_minutes)
-VALUES (@id, @lat, @lng, @prep_minutes);
+INSERT INTO restaurants (id, lat, lng, prep_minutes, menu)
+VALUES (@id, @lat, @lng, @prep_minutes, @menu);
+
+-- name: CreateCustomer :exec
+INSERT INTO customers (id, lat, lng)
+VALUES (@id, @lat, @lng);
+
+-- name: GetCustomer :one
+SELECT * FROM customers WHERE id = @id;
+
+-- name: GetRestaurant :one
+SELECT * FROM restaurants WHERE id = @id;
+
+-- name: ListRestaurants :many
+SELECT r.*, u.name, u.created_at
+FROM restaurants r
+JOIN users u ON u.id = r.id
+WHERE sqlc.narg('before_at')::timestamptz IS NULL
+   OR (u.created_at, u.id) < (sqlc.narg('before_at')::timestamptz, sqlc.narg('before_id')::uuid)
+ORDER BY u.created_at DESC, u.id DESC
+LIMIT @max_rows;
 
 -- name: CreateRider :exec
 INSERT INTO riders (id, capacity)

@@ -15,7 +15,10 @@ import (
 	"syscall"
 
 	"github.com/ROKUMATE/tomato-live/internal/auth"
+	"github.com/ROKUMATE/tomato-live/internal/evalhooks"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi"
+	"github.com/ROKUMATE/tomato-live/internal/orders"
+	"github.com/ROKUMATE/tomato-live/internal/payments"
 	"github.com/ROKUMATE/tomato-live/internal/platform/clock"
 	"github.com/ROKUMATE/tomato-live/internal/platform/config"
 	"github.com/ROKUMATE/tomato-live/internal/platform/logging"
@@ -54,7 +57,7 @@ func serve(ctx context.Context) error {
 	}
 	slog.SetDefault(logging.New(os.Stdout, cfg.LogLevel))
 
-	pool, err := pg.Connect(ctx, cfg.DatabaseURL)
+	pool, err := pg.Connect(ctx, cfg.DatabaseURL, cfg.DBMaxConns)
 	if err != nil {
 		return err
 	}
@@ -72,19 +75,39 @@ func serve(ctx context.Context) error {
 		}
 	}
 
-	router := httpapi.NewRouter(httpapi.Deps{
-		Auth: accounts,
-		Ready: []httpapi.Dependency{
-			{Name: "postgres", Ping: pool.Ping},
-			{Name: "redis", Ping: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
-		},
-	})
+	// Listen first: the mock payment provider needs our own address.
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.HTTPAddr)
 	if err != nil {
 		return fmt.Errorf("listen: %w", err)
 	}
+	deps := httpapi.Deps{
+		Auth:   accounts,
+		Orders: orders.NewService(pool, cfg.EvalMode),
+		Payments: payments.NewService(pool, payments.Config{
+			Secret:     cfg.WebhookSecret,
+			AutoAccept: cfg.AutoAcceptOnPayment,
+			WebhookURL: localURL(ln) + "/api/payments/webhook",
+		}, clock.System),
+		Ready: []httpapi.Dependency{
+			{Name: "postgres", Ping: pool.Ping},
+			{Name: "redis", Ping: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
+		},
+	}
+	if cfg.EvalMode {
+		slog.Warn("EVAL_MODE is on: anyone can create accounts at /api/eval/actors, and clients set prices")
+		deps.Eval = evalhooks.NewService(pool, accounts.Tokens())
+	}
 	slog.Info("listening", "addr", ln.Addr().String())
-	return httpapi.Serve(ctx, ln, router, cfg.ShutdownTimeout)
+	return httpapi.Serve(ctx, ln, httpapi.NewRouter(deps), cfg.ShutdownTimeout)
+}
+
+// localURL returns a URL that reaches ln from this process.
+func localURL(ln net.Listener) string {
+	host, port, _ := net.SplitHostPort(ln.Addr().String())
+	if ip := net.ParseIP(host); ip == nil || ip.IsUnspecified() {
+		host = "127.0.0.1"
+	}
+	return "http://" + net.JoinHostPort(host, port)
 }
 
 func migrate(ctx context.Context, direction string) error {

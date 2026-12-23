@@ -76,7 +76,8 @@ var postgresServer = sync.OnceValues(func() (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
-	c, err := tcpostgres.Run(ctx, postgresImage, tcpostgres.BasicWaitStrategies())
+	c, err := tcpostgres.Run(ctx, postgresImage, tcpostgres.BasicWaitStrategies(),
+		testcontainers.WithCmdArgs("-c", "max_connections=500"))
 	if c != nil {
 		track(c)
 	}
@@ -122,6 +123,10 @@ func EmptyDatabase(t *testing.T) string {
 	return u.String()
 }
 
+// maxConns matches the default pool of the app. Parallel tests share one server,
+// so it must allow a few hundred connections.
+const maxConns = 30
+
 // Postgres returns a pool on a new, migrated database that only this test uses.
 func Postgres(t *testing.T) *pgxpool.Pool {
 	t.Helper()
@@ -134,7 +139,7 @@ func Postgres(t *testing.T) *pgxpool.Pool {
 	if _, err := m.Up(t.Context()); err != nil {
 		t.Fatalf("testkit: migrate: %v", err)
 	}
-	pool, err := pg.Connect(t.Context(), dbURL)
+	pool, err := pg.Connect(t.Context(), dbURL, maxConns)
 	if err != nil {
 		t.Fatalf("testkit: %v", err)
 	}

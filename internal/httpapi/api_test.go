@@ -17,8 +17,11 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/ROKUMATE/tomato-live/internal/auth"
+	"github.com/ROKUMATE/tomato-live/internal/evalhooks"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
+	"github.com/ROKUMATE/tomato-live/internal/orders"
+	"github.com/ROKUMATE/tomato-live/internal/payments"
 	"github.com/ROKUMATE/tomato-live/internal/platform/clock"
 	"github.com/ROKUMATE/tomato-live/internal/testkit"
 )
@@ -27,28 +30,61 @@ func TestMain(m *testing.M) { testkit.Main(m) }
 
 var secret = strings.Repeat("s", 32)
 
-// api is the real router on a real database.
+const webhookSecret = "whsec_test"
+
+// api is the real router on a real database. server is the same router behind a
+// real port, which the mock payment provider calls.
 type api struct {
 	router *chi.Mux
+	server *httptest.Server
 	pool   *pgxpool.Pool
 	auth   *auth.Service
 	tokens *auth.Tokens
 }
 
+type options struct {
+	evalOff      bool
+	manualAccept bool // a payment does not accept the order
+}
+
 func newAPI(t *testing.T) *api {
+	t.Helper()
+	return newAPIWith(t, options{})
+}
+
+func newAPIWith(t *testing.T, o options) *api {
 	t.Helper()
 	pool, rdb := testkit.Postgres(t), testkit.Redis(t)
 	tokens := auth.NewTokens(secret, clock.System)
 	accounts := auth.NewService(pool, tokens)
-	router := httpapi.NewRouter(httpapi.Deps{Auth: accounts, Ready: []httpapi.Dependency{
-		{Name: "postgres", Ping: pool.Ping},
-		{Name: "redis", Ping: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
-	}})
-	return &api{router: router, pool: pool, auth: accounts, tokens: tokens}
+	a := &api{pool: pool, auth: accounts, tokens: tokens}
+	a.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a.router.ServeHTTP(w, r)
+	}))
+	t.Cleanup(a.server.Close)
+
+	deps := httpapi.Deps{
+		Auth:   accounts,
+		Orders: orders.NewService(pool, !o.evalOff),
+		Payments: payments.NewService(pool, payments.Config{
+			Secret:     webhookSecret,
+			AutoAccept: !o.manualAccept,
+			WebhookURL: a.server.URL + "/api/payments/webhook",
+		}, clock.System),
+		Ready: []httpapi.Dependency{
+			{Name: "postgres", Ping: pool.Ping},
+			{Name: "redis", Ping: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
+		},
+	}
+	if !o.evalOff {
+		deps.Eval = evalhooks.NewService(pool, tokens)
+	}
+	a.router = httpapi.NewRouter(deps)
+	return a
 }
 
-// addTestRoutes mounts routes that use the auth middleware, because no real
-// route needs a token yet. They sit behind the real middleware stack.
+// addTestRoutes mounts routes that isolate each auth guard and each way to fail.
+// They sit behind the real middleware stack.
 func (a *api) addTestRoutes() {
 	ok := func(w http.ResponseWriter, r *http.Request) {
 		respond.JSON(r.Context(), w, http.StatusOK, map[string]string{"status": "ok"})
@@ -269,6 +305,9 @@ func TestInvalidBodyIs400WithFieldDetails(t *testing.T) {
 		{"wrong type", register, `{"role":"customer","name":7}`, "VALIDATION_FAILED", []string{"name"}},
 		{"restaurant without location", register, `{"role":"restaurant","name":"D","email":"d@example.com","password":"correct-horse"}`, "VALIDATION_FAILED", []string{"location"}},
 		{"location off the map", register, strings.Replace(registerRestaurant, "12.97", "97", 1), "VALIDATION_FAILED", []string{"location.lat"}},
+		{"customer off the map", register, strings.Replace(registerCustomer, `"name"`, `"location":{"lat":1},"name"`, 1), "VALIDATION_FAILED", []string{"location.lng"}},
+		{"bad menu", register, strings.Replace(registerRestaurant, `"name"`, `"menu":[{"name":"Tea","price":10.555},{"price":5}],"name"`, 1), "VALIDATION_FAILED", []string{"menu[0].price", "menu[1].name"}},
+		{"control character in name", register, strings.Replace(registerCustomer, "Asha\"", "A\\u0000\"", 1), "VALIDATION_FAILED", []string{"name"}},
 		{"rider with no capacity", register, strings.Replace(registerRider, `"name"`, `"capacity":0,"name"`, 1), "VALIDATION_FAILED", []string{"capacity"}},
 		{"login without password", login, `{"email":"asha@example.com"}`, "VALIDATION_FAILED", []string{"password"}},
 		{"empty body", register, ``, "MALFORMED_JSON", nil},

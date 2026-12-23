@@ -8,12 +8,19 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/ROKUMATE/tomato-live/internal/auth"
+	"github.com/ROKUMATE/tomato-live/internal/evalhooks"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
+	"github.com/ROKUMATE/tomato-live/internal/orders"
+	"github.com/ROKUMATE/tomato-live/internal/payments"
 )
 
 // Deps is what the routes need.
 type Deps struct {
-	Auth *auth.Service
+	Auth     *auth.Service
+	Orders   *orders.Service
+	Payments *payments.Service
+	// Eval is nil outside EVAL_MODE, and then its route does not exist.
+	Eval *evalhooks.Service
 	// Ready lists the dependencies /readyz checks.
 	Ready []Dependency
 }
@@ -33,6 +40,16 @@ func NewRouter(d Deps) *chi.Mux {
 	r.Route("/api", func(r chi.Router) {
 		r.Post("/auth/register", d.Auth.Register)
 		r.Post("/auth/login", d.Auth.Login)
+		r.Post("/payments/webhook", d.Payments.Webhook) // proves itself with a signature
+		if d.Eval != nil {
+			r.Post("/eval/actors", d.Eval.CreateActors)
+		}
+
+		r.Group(func(r chi.Router) {
+			r.Use(d.Auth.Tokens().Authenticate)
+			d.Orders.Routes(r)
+			r.Post("/payments/mock/pay", d.Payments.MockPay)
+		})
 	})
 	return r
 }
