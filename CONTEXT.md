@@ -40,7 +40,8 @@ Working:
 - **Lists** use `limit` and an opaque `cursor`, and need a token.
 - **Register:** restaurants must send `location`. Admins come only from `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
 - **`RequireRole` does not imply admin**; `RequireOwner` and `RequireSelf` let admins through.
-- **`make test` runs `test/race` last and by itself.** Next to the other packages on a CI runner, `TestEverybodyAtOnce` failed: pings took over 1s (503) and dispatch ticks over 5s. The invariants held, and alone on the same runner it passes. Its limits stay as they are.
+- **The main race must also pass on a small CI runner.** It failed there with the invariants intact: with `-race` on 2 slow CPUs, pings took over 1s (503) and dispatch ticks over 5s (the lease). So `make test` runs `test/race` last and by itself, riders in that test poll every 100–200ms and ping every 5s, and its lease is 30s. A 5xx or a logged error still fails it. To reproduce a slow runner, pin Postgres, Redis and the test binary to one CPU with `docker run --cpuset-cpus`.
+- **A job goes as soon as its order is found finished**, also in the offer and retry steps, not only in settle. Before, an order cancelled in the middle of a tick left its job until the lease ended. `TestOrderFinishedDuringATick`.
 - **Pools:** `DB_MAX_CONNS` is 30; compose Postgres allows 200 connections. Tests need a server that allows about 300 (the containers allow 500).
 - **Packages beyond the section 3 layout:** `httpapi/respond`, `httpapi/page`, `menu`, `platform/{money,geo,logging,reqid,pg/dbgen}`, `testkit`.
 
@@ -48,6 +49,7 @@ Working:
 
 - **READY orders are never dropped, also those left over from an earlier test run.** They have waited longest, so they go first, and take the riders of the next run if it is in the same place. Wipe the database before the judges' run. The contract tests avoid it by giving each city a random place.
 - **Too many waiting orders starve new ones.** Every waiting order is retried every second, the longest-waiting first, so they use the workers up. Measured with one copy, 8 workers, Docker on a laptop, and no rider near the waiting orders: a new order was offered within 0.12s with 300 waiting and 0.3s with 1,000, but not within 20s with 2,000. More `DISPATCH_WORKERS` or another copy move the limit. The real fix is to back off for orders that have waited for minutes, which changes "every second, forever": the user's decision.
+- **Many workers at one hotspot lose many races.** They all pick the nearest free rider, one transaction each, and queue on that rider's row. On one slow CPU with `-race`, slow ticks tried 8 full riders on average and 23 at most, and took up to 5s. It is safe, and an order whose tick runs out of time is tried again when its lease ends. Reloading the free riders after 1 lost race instead of 10 was tried and did not help.
 - Nothing is published to Redis when an order changes. M5 needs `order:{id}`, after the commit.
 - The race test that restarts Redis needs Docker. It is skipped when `TEST_REDIS_URL` is set.
 - `promised_at` is never set. The ETA step needs to decide it, and "why is it late?" depends on it.
