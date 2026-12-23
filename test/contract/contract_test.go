@@ -6,6 +6,7 @@ package contract
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -38,18 +39,20 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-// TestBrief has one subtest per requirement, in the order of docs/BRIEF.md.
+// TestBrief has one subtest per requirement, in the order of docs/BRIEF.md. M3,
+// M4 and Hook_rider_offers wait for the real 30 and 60 seconds, so they run in
+// parallel with each other, after the rest.
 func TestBrief(t *testing.T) {
 	t.Run("M1_auth_and_roles", authAndRoles)
 	t.Run("M2_order_state_machine", orderStateMachine)
-	t.Run("M3_rider_locations", pending("POST /api/riders/x/location"))
-	t.Run("M4_dispatch", pending("POST /api/riders/x/offers/x/accept"))
+	t.Run("M3_rider_locations", riderLocations)
+	t.Run("M4_dispatch", dispatching)
 	t.Run("M5_live_tracking", pending("GET /api/orders/x/track"))
 	t.Run("M6_payments", payments)
 	t.Run("M7_ai_support", pending("POST /api/support/ask"))
 	t.Run("Docs", docs)
 	t.Run("Hook_eval_actors", evalActors)
-	t.Run("Hook_rider_offers", pending("GET /api/riders/x/offers"))
+	t.Run("Hook_rider_offers", riderOffers)
 }
 
 // pending fails, always. A requirement passes only when its entry in TestBrief
@@ -146,23 +149,33 @@ type response struct {
 	header http.Header
 }
 
-// call sends body as JSON, or as it is when it is a string. headers alternate
-// names and values.
+// call is send for the test's own goroutine: it ends the test when the server
+// does not answer.
 func call(t *testing.T, method, path, token string, body any, headers ...string) response {
 	t.Helper()
+	res, err := send(t.Context(), method, path, token, body, headers...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+// send sends body as JSON, or as it is when it is a string. headers alternate
+// names and values.
+func send(ctx context.Context, method, path, token string, body any, headers ...string) (response, error) {
 	var reader io.Reader
 	if raw, ok := body.(string); ok {
 		reader = strings.NewReader(raw)
 	} else if body != nil {
 		b, err := json.Marshal(body)
 		if err != nil {
-			t.Fatal(err)
+			return response{}, err
 		}
 		reader = bytes.NewReader(b)
 	}
-	req, err := http.NewRequestWithContext(t.Context(), method, baseURL+path, reader)
+	req, err := http.NewRequestWithContext(ctx, method, baseURL+path, reader)
 	if err != nil {
-		t.Fatal(err)
+		return response{}, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	if token != "" {
@@ -173,14 +186,11 @@ func call(t *testing.T, method, path, token string, body any, headers ...string)
 	}
 	res, err := client.Do(req)
 	if err != nil {
-		t.Fatal(err)
+		return response{}, err
 	}
 	defer func() { _ = res.Body.Close() }()
 	b, err := io.ReadAll(res.Body)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return response{res.StatusCode, b, res.Header}
+	return response{res.StatusCode, b, res.Header}, err
 }
 
 func (r response) wantStatus(t *testing.T, status int) {
