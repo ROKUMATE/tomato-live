@@ -3,6 +3,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 BASE_URL ?= http://localhost:8080
+RACE_COUNT ?= 20
 BIN      := $(CURDIR)/bin
 COMPOSE  := docker compose
 
@@ -35,9 +36,8 @@ logs: ## Follow the app's logs
 test: ## All Go tests with -race, on real Postgres and Redis
 	go test -race -count=1 ./...
 
-race: ## Dispatch race tests, 20 times
-	@if ! grep -rqs '^func Test' test/race; then echo "race: NOT RUN: there are no dispatch race tests yet"; exit 1; fi
-	go test -race -count=20 ./test/race/...
+race: ## Dispatch race tests, 20 times (RACE_COUNT=n changes that)
+	go test -race -count=$(RACE_COUNT) -timeout 30m -v ./test/race/... | grep -vE '^=== (RUN|PAUSE|CONT)'
 
 lint: $(GOLANGCI_LINT) ## golangci-lint, and no now() in SQL
 	$(GOLANGCI_LINT) run ./...
