@@ -72,8 +72,8 @@ func (d *Dispatcher) offer(ctx context.Context, id uuid.UUID, to candidate) (ful
 		if order, err = orders.Lock(ctx, tx, id); err != nil {
 			return err
 		}
-		if !needsRider(order) {
-			return nil
+		if !needsRider(order) { // cancelled or taken since the last step
+			return q.DeleteJob(ctx, id)
 		}
 		reserved, err := q.ReserveSlot(ctx, to.ID)
 		if err != nil {
@@ -121,8 +121,11 @@ func (d *Dispatcher) retry(ctx context.Context, id uuid.UUID, nobodyFree bool) e
 	err := pgx.BeginFunc(ctx, d.pool, func(tx pgx.Tx) error {
 		q := dbgen.New(tx)
 		var err error
-		if order, err = orders.Lock(ctx, tx, id); err != nil || !needsRider(order) {
+		if order, err = orders.Lock(ctx, tx, id); err != nil {
 			return err
+		}
+		if !needsRider(order) {
+			return q.DeleteJob(ctx, id)
 		}
 		if live, err := q.HasLiveOffer(ctx, id); err != nil || live {
 			return err

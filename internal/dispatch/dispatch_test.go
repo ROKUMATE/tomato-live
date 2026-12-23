@@ -439,6 +439,41 @@ func TestFinishedOrdersLeaveTheQueue(t *testing.T) {
 	}
 }
 
+// An order can be cancelled or taken between two steps of the same tick. Its job
+// must not stay behind until the lease runs out.
+func TestOrderFinishedDuringATick(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, Config{})
+	rider := f.riderAt(t, 100)
+	for name, finish := range map[string]string{
+		"cancelled": `UPDATE orders SET status = 'CANCELLED' WHERE id = $1 AND $2::uuid IS NOT NULL`,
+		"assigned":  `UPDATE orders SET rider_id = $2 WHERE id = $1`,
+	} {
+		for step, run := range map[string]func(uuid.UUID) error{
+			"offer": func(id uuid.UUID) error {
+				_, err := f.offer(t.Context(), id, candidate{Nearby: riders.Nearby{ID: rider}})
+				return err
+			},
+			"retry": func(id uuid.UUID) error { return f.retry(t.Context(), id, true) },
+		} {
+			order := f.ready(t, 0)
+			f.exec(t, finish, order, rider)
+			if err := run(order); err != nil {
+				t.Errorf("%s before %s: %v", name, step, err)
+			}
+			if n := scan[int](t, f, `SELECT count(*) FROM dispatch_jobs WHERE order_id = $1`, order); n != 0 {
+				t.Errorf("%s before %s: the job is still there", name, step)
+			}
+			if got := f.events(t, order); got != "" {
+				t.Errorf("%s before %s: events are %q", name, step, got)
+			}
+		}
+	}
+	if n := scan[int](t, f, `SELECT load FROM riders WHERE id = $1`, rider); n != 0 {
+		t.Errorf("the rider's load is %d", n)
+	}
+}
+
 func TestLostRedisIsNotTheSameAsNoRider(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, Config{})
