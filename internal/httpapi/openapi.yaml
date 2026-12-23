@@ -611,7 +611,7 @@ components:
             type: object
             description: Needs a `menu_item_id` or a `name`
             properties:
-              menu_item_id: {type: string, example: m1}
+              menu_item_id: {type: string, maxLength: 200, example: m1}
               name: {type: string, maxLength: 200}
               quantity: {type: integer, minimum: 1, maximum: 100, default: 1}
               price: {$ref: '#/components/schemas/Money'}

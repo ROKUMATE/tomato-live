@@ -114,6 +114,8 @@ func TestWebhookIgnoresOtherEventTypes(t *testing.T) {
 	for _, body := range []string{
 		strings.Replace(paymentEvent("evt_1", o.ID, "240"), "succeeded", "failed", 1),
 		`{"id":"evt_2","type":"customer.created","data":{"anything":[1]}}`,
+		`{"id":"evt_3","type":"customer.created","data":[1]}`,
+		`{"id":4,"type":"payout.paid","data":{"order_id":42}}`,
 	} {
 		if got := decode[webhookResult](t, a.signedWebhook(t, body), http.StatusOK); !got.Received {
 			t.Errorf("got %+v", got)

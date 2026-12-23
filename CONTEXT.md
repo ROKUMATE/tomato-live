@@ -21,7 +21,7 @@ Working:
 - **Order of checks on a status change:** not yours 403, then impossible move 409, then wrong role 403, then unpaid 409.
 - **Request hash** covers the whole JSON body, even fields we ignore, but not spacing or key order. A replay is looked up before pricing, so a menu change can't break a retry.
 - **Default menu price** is that of the menu's first dish. An item given by name takes the client's price in EVAL_MODE, and the menu's otherwise.
-- **An address sent as text** is ignored and the stored one is used (the user's choice). With neither, 400.
+- **A `delivery_address` sent as text** is ignored and the stored address is used (the user's choice). With neither, 400. The code also does this for text in `dropoff`, `delivery_location` and `drop`, which the user has not decided: open question.
 - **Menus** come from an optional `menu` at registration (the user's choice). The server numbers the dishes `m1`, `m2`…
 - **Cancelling leaves the dispatch job** for the worker to delete, as section 7 step A says.
 - **Mock payments** use event id `evt_mock_<order id>`, so paying twice is a replay.

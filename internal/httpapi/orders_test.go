@@ -335,6 +335,8 @@ func TestInvalidOrders(t *testing.T) {
 		{"total over the limit", strings.Replace(valid, `120`, `9999999999`, 1), []string{"items"}},
 		{"half a dropoff", strings.Replace(valid, `"lat":12.98,`, ``, 1), []string{"dropoff.lat"}},
 		{"control character", strings.Replace(valid, `Masala`, `\u0000`, 1), []string{"items[0].name"}},
+		{"control character in the menu item id", strings.Replace(valid, `"name":"Masala Dosa"`, `"menu_item_id":"m\u0000"`, 1), []string{"items[0].menu_item_id"}},
+		{"menu item id too long", strings.Replace(valid, `"name":"Masala Dosa"`, `"menu_item_id":"`+strings.Repeat("m", 201)+`"`, 1), []string{"items[0].menu_item_id"}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -348,6 +350,8 @@ func TestInvalidOrders(t *testing.T) {
 		assertError(t, a.place(t, token, uuid.NewString(), valid), http.StatusForbidden, "FORBIDDEN")
 	}
 	assertError(t, a.place(t, "bad", uuid.NewString(), valid), http.StatusUnauthorized, "INVALID_TOKEN")
+	gone := a.token(t, uuid.New(), auth.Customer) // signed by us, but the account does not exist
+	assertError(t, a.place(t, gone, uuid.NewString(), valid), http.StatusUnauthorized, "INVALID_TOKEN")
 	if n := scan[int](t, a, `SELECT count(*) FROM orders`); n != 0 {
 		t.Errorf("%d orders were created", n)
 	}
