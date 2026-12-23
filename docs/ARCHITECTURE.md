@@ -145,14 +145,16 @@ redis.call('ZADD', KEYS[2], now, id)
 redis.call('SREM', KEYS[4], id)
 redis.call('HSET', KEYS[3], 'lat', lat, 'lng', lng, 'ts', now, 'v', v)
 redis.call('EXPIRE', KEYS[3], 3600)
-redis.call('PUBLISH', 'rider:' .. id .. ':loc', cjson.encode({lat=lat, lng=lng, ts=now, v=v}))
+redis.call('PUBLISH', KEYS[3] .. ':loc', cjson.encode({lat=lat, lng=lng, ts=now, v=v}))
 return 1
 ```
 
 - `now_ms` is server time. Never trust the phone's clock.
-- **Offline** = `riders:seen` score older than 60s. Dispatch checks this at query time, so it's right even if the sweeper is late. A sweeper every 5s removes stale members from `geo:riders` and `riders:seen`.
-- **Nearest:** `GEOSEARCH geo:riders FROMLONLAT lng lat BYRADIUS 5000 m ASC COUNT 50 WITHDIST`, drop offline riders, then keep those with `load < capacity` from Postgres. If all 50 are full, double COUNT and search again. After two empty rounds widen the radius to 8 km.
-- **Seeded riders.** `/api/eval/actors` doesn't tell the tests where riders are. In EVAL_MODE, place new riders within 1 km of `near`, mark them seen now, and add them to `riders:seeded`. Rank them after every rider who has really pinged. A real ping removes the mark.
+- The script is sent by its SHA, and in full when Redis has forgotten it, as after a restart. Latitudes beyond ±85.05 are a 400, because Redis GEO refuses them. When Redis doesn't answer within a second, the ping is a 503.
+- The store takes a key prefix, used for every key and channel. It is empty in production; tests share one Redis and each has its own.
+- **Offline** = `riders:seen` score older than 60s. Dispatch checks this at query time, so it's right even if the sweeper is late. A sweeper every 5s removes stale members from `geo:riders`, `riders:seen` and `riders:seeded`. It is one Lua script: if it read first and deleted later, it could remove a rider who pinged in between.
+- **Nearest:** `GEOSEARCH geo:riders FROMLONLAT lng lat BYRADIUS 5000 m ASC COUNT 50 WITHDIST`, drop offline riders, then keep those with `load < capacity` from Postgres. If all 50 are full, double COUNT and search again. After two empty rounds, or as soon as the whole circle has been seen, widen the radius to 8 km.
+- **Seeded riders.** `/api/eval/actors` doesn't tell the tests where riders are. In EVAL_MODE, place new riders within 1 km of `near`, mark them seen now, and add them to `riders:seeded`. Rank them after every rider who has really pinged. A real ping removes the mark. So when the search finds only seeded riders it goes on doubling COUNT: 50 seeded riders next to the restaurant could otherwise hide the one who pings, just behind them. Seeding writes no `rider:{id}` hash, or the jump from the made-up position to the first ping would count as speed.
 - **Redis loss:** every rider pings again within 5s, so the index rebuilds itself. No order or assignment lives only in Redis.
 
 Scaling answer: 4,000 riders every 5s is 800 writes/s. This script did about 67,000/s in `redis-benchmark` on a 2-core box. Beyond one node, shard `geo:riders` by city zone and query the neighbouring zones.
@@ -187,7 +189,29 @@ If a worker dies, the lease runs out and another picks the order up. `ORDER BY r
 2. `UPDATE riders SET load = load + 1 WHERE id=$1 AND load < capacity RETURNING id`. No row: roll back, next candidate.
 3. Insert the offer with `expires_at = clock_timestamp() + 30s`, set the job's `run_at` to match, commit.
 4. Unique violation on `one_live_offer`: roll back and stop. Another worker already offered it.
-5. No candidate at all: `run_at = clock_timestamp() + 1s`.
+5. No candidate at all: a transaction of its own locks the order, does nothing if it has a live offer by now, and sets `run_at` to the **next whole second** of the database clock.
+
+**Why the next whole second (changed from `clock_timestamp() + 1s`).** `ORDER BY ready_at` can only choose between orders that are due at the same time. With +1s each waiting order keeps a phase of its own. A has waited 10 minutes and is due at 1.0 and 2.0. B has waited 2 seconds and is due at 1.9. A slot frees at 1.5, B wakes up alone at 1.9 and takes it, and A finds nobody at 2.0. This can go on for ever. When all of them are due on the second, the longest-waiting order is leased first. What remains: a brand-new READY order is tried at once, so it can still take a slot that was freed within that second.
+
+If 10 candidates in a row turn out to be full, or the list ends, the free riders are loaded again. A worker gives up after 5s, when its lease ends. When Redis doesn't answer, the order is tried again on the next second, but that is not recorded as "no rider".
+
+**Decline, one tx:** lock the order, move the offer from PENDING to DECLINED (same conditions as accept), `load - 1`, `run_at = clock_timestamp()`. After the commit, nudge a worker.
+
+**Events.** `rider_assigned`, `offer_declined`, `offer_expired`, and `no_rider_available`. The last one is written only if there is none since the order's last offer: one per waiting spell, not one per retry.
+
+**Who wins.** Everything about one order waits for its row lock, so the second one always sees what the first one did.
+
+| Pair | Decided by | The loser gets |
+|---|---|---|
+| Accept, expiry | order lock, then `expires_at > clock_timestamp()` | accept: 409 `OFFER_EXPIRED`. Expiry: sees `rider_id`, deletes the job |
+| Accept, cancel | order lock | accept: 409 `OFFER_NOT_AVAILABLE`. If accept was first, the cancel revokes it and PICKED_UP is a 409 |
+| Two workers, one order | `SKIP LOCKED` and `run_at`; after a lapsed lease, `one_live_offer` | another job, or a full rollback |
+| Two orders, a rider's last slot | rider row lock and `load < capacity`, which Postgres checks again after the wait | 0 rows, next candidate |
+| Worker dies after leasing | `run_at` | the order waits for at most 5s |
+| Deliver, new offer | rider row lock | the offer may see the old load and go to the next rider; it never overbooks |
+| Decline, expiry | order lock, then `status = 'PENDING'` | decline: 409 `OFFER_EXPIRED`. The slot is released once, by whoever closed the offer |
+
+Step B locks the rider before it inserts the offer. That is not a breach of rule 1: only a transaction that holds the same order lock could wait for that insert. A host that vanishes in the middle of a transaction would keep its locks until TCP notices, so Postgres ends transactions that are idle for 10s.
 
 A rider who declined or timed out on this order is skipped while anyone else is available. If nobody else is, they can be offered it again after 15s, as a new offer id.
 
@@ -203,7 +227,7 @@ UPDATE orders SET rider_id=$rider WHERE id=$order AND status='READY' AND rider_i
 
 The same rider repeating a successful accept gets 200 with the same body, because phones retry. `GET /riders/:id/offers` returns only PENDING offers that haven't expired by the database clock.
 
-**What was tested.** This exact locking protocol was run against Postgres 16 with 100 riders, 300 orders arriving at once at 5 hotspots, 20 workers, every accept sent three times in parallel, 12% ignored offers, 12% accepts around the deadline, and 15 cancels. Offer timeout was shortened to 0.6s to force more races. Over 5 runs: 0 double assignments, 0 capacity breaches, 0 deadlocks, 0 leaked slots, 0 stuck orders. A naive read-then-write version of the same run accepted 272 orders more than once and put 11 orders on a capacity-2 rider. That test used Python, so the Go code still has to pass its own race suite.
+**What was tested.** This exact locking protocol was run against Postgres 16 with 100 riders, 300 orders arriving at once at 5 hotspots, 20 workers, every accept sent three times in parallel, 12% ignored offers, 12% accepts around the deadline, and 15 cancels. Offer timeout was shortened to 0.6s to force more races. Over 5 runs: 0 double assignments, 0 capacity breaches, 0 deadlocks, 0 leaked slots, 0 stuck orders. A naive read-then-write version of the same run accepted 272 orders more than once and put 11 orders on a capacity-2 rider. That test used Python. The Go code passes the same scenario in `test/race`, split over two copies of the app.
 
 ## 8. Tracking and ETA
 
