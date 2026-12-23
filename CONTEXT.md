@@ -40,6 +40,7 @@ Working:
 - **Lists** use `limit` and an opaque `cursor`, and need a token.
 - **Register:** restaurants must send `location`. Admins come only from `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
 - **`RequireRole` does not imply admin**; `RequireOwner` and `RequireSelf` let admins through.
+- **`make test` runs `test/race` last and by itself.** Next to the other packages on a CI runner, `TestEverybodyAtOnce` failed: pings took over 1s (503) and dispatch ticks over 5s. The invariants held, and alone on the same runner it passes. Its limits stay as they are.
 - **Pools:** `DB_MAX_CONNS` is 30; compose Postgres allows 200 connections. Tests need a server that allows about 300 (the containers allow 500).
 - **Packages beyond the section 3 layout:** `httpapi/respond`, `httpapi/page`, `menu`, `platform/{money,geo,logging,reqid,pg/dbgen}`, `testkit`.
 
