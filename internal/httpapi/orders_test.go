@@ -727,11 +727,11 @@ func TestCancelRacingReady(t *testing.T) {
 
 	const rounds, atOnce = 200, 8
 	var readyFirst, cancelFirst atomic.Int64
-	next := make(chan struct{})
+	next := make(chan int)
 	var wg sync.WaitGroup
 	for range atOnce {
 		wg.Go(func() {
-			for range next {
+			for round := range next {
 				id := a.raceOrder(t, c.Customers[0].ID, restaurant.ID)
 				if id == uuid.Nil {
 					continue
@@ -749,7 +749,12 @@ func TestCancelRacingReady(t *testing.T) {
 						}
 						return
 					}
-					time.Sleep(rand.N(15 * time.Millisecond)) //nolint:gosec // as above
+					if round%4 == 0 {
+						// On a slow machine a random moment is always too early to meet an offer.
+						a.waitForAnyOffer(t, id)
+					} else {
+						time.Sleep(rand.N(15 * time.Millisecond)) //nolint:gosec // as above
+					}
 					if rec := a.setStatus(t, id, "CANCELLED", restaurant.Token); rec.Code != http.StatusOK {
 						t.Errorf("CANCELLED: %d %s", rec.Code, rec.Body)
 					}
@@ -757,8 +762,8 @@ func TestCancelRacingReady(t *testing.T) {
 			}
 		})
 	}
-	for range rounds {
-		next <- struct{}{}
+	for round := range rounds {
+		next <- round
 	}
 	close(next)
 	wg.Wait()
@@ -785,6 +790,23 @@ func TestCancelRacingReady(t *testing.T) {
 	if revoked == 0 {
 		t.Error("no round had an offer to revoke, so this run proves nothing")
 	}
+}
+
+// waitForAnyOffer waits until the order has been offered to somebody. It may run in
+// any goroutine.
+func (a *api) waitForAnyOffer(t *testing.T, order uuid.UUID) {
+	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(time.Millisecond) {
+		var offered bool
+		err := a.pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM offers WHERE order_id = $1)`, order).Scan(&offered)
+		if err != nil {
+			t.Errorf("look for an offer: %v", err)
+			return
+		}
+		if offered {
+			return
+		}
+	}
+	t.Errorf("order %s was not offered to anybody within 10s", order)
 }
 
 // raceOrder creates a paid, accepted order. It may run in any goroutine.
