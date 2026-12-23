@@ -26,6 +26,7 @@ import (
 	"github.com/testcontainers/testcontainers-go"
 	tcpostgres "github.com/testcontainers/testcontainers-go/modules/postgres"
 	tcredis "github.com/testcontainers/testcontainers-go/modules/redis"
+	"github.com/testcontainers/testcontainers-go/wait"
 
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg"
 	"github.com/ROKUMATE/tomato-live/internal/platform/redis"
@@ -165,6 +166,46 @@ func Redis(t *testing.T) *goredis.Client {
 	}
 	t.Cleanup(func() { _ = client.Close() })
 	return client
+}
+
+// restartableRedis runs redis-server in a loop: when it shuts down, it is back
+// after a second, on the same port, with nothing in it.
+var restartableRedis = sync.OnceValues(func() (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
+	defer cancel()
+	c, err := testcontainers.Run(ctx, redisImage,
+		testcontainers.WithExposedPorts("6379/tcp"),
+		testcontainers.WithEntrypoint("sh", "-c", "while true; do redis-server --save '' --appendonly no; sleep 1; done"),
+		testcontainers.WithWaitStrategy(wait.ForLog("Ready to accept connections"), wait.ForListeningPort("6379/tcp")))
+	if c != nil {
+		track(c)
+	}
+	if err != nil {
+		return "", err
+	}
+	return c.PortEndpoint(ctx, "6379/tcp", "redis")
+})
+
+// RestartableRedis returns the URL of a Redis that no parallel test uses, and a
+// function that restarts it. It needs Docker, so without that the test is skipped.
+func RestartableRedis(t *testing.T) (url string, restart func()) {
+	t.Helper()
+	if _, u, _ := external(); u != "" {
+		t.Skip("testkit: restarting Redis needs Docker, and TEST_REDIS_URL is set")
+	}
+	url, err := restartableRedis()
+	if err != nil {
+		t.Fatalf("testkit: start redis: %v", err)
+	}
+	return url, func() {
+		t.Helper()
+		client, err := redis.Connect(t.Context(), url)
+		if err != nil {
+			t.Fatalf("testkit: %v", err)
+		}
+		defer func() { _ = client.Close() }()
+		_ = client.ShutdownNoSave(t.Context()).Err() // it can't answer
+	}
 }
 
 func exec(t *testing.T, server, sql string) {
