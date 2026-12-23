@@ -147,8 +147,12 @@ func Postgres(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-// Redis returns a client on the test server. Tests share it, so use keys that
-// are unique to the test.
+// RedisPrefix returns a prefix for the keys of one test, because tests share a
+// Redis.
+func RedisPrefix() string { return "test:" + uuid.NewString() + ":" }
+
+// Redis returns a client on the test server. Tests share it, so start every key
+// with a RedisPrefix.
 func Redis(t *testing.T) *goredis.Client {
 	t.Helper()
 	server, err := redisServer()
