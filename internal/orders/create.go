@@ -45,7 +45,9 @@ type createRequest struct {
 }
 
 type itemRequest struct {
-	MenuItemID string          `json:"menu_item_id"`
+	MenuItemID json.RawMessage `json:"menu_item_id"`
+	ItemID     json.RawMessage `json:"item_id"`
+	ID         json.RawMessage `json:"id"`
 	Name       string          `json:"name"`
 	Quantity   *int            `json:"quantity"`
 	Qty        *int            `json:"qty"`
@@ -75,7 +77,7 @@ type lineItem struct {
 	Price      money.Money `json:"price"`
 }
 
-func (in createRequest) validate() (draft, error) {
+func (in createRequest) validate(evalMode bool) (draft, error) {
 	var d draft
 	problems := respond.Fields{}
 
@@ -92,12 +94,23 @@ func (in createRequest) validate() (draft, error) {
 			d.items = append(d.items, item.validate(fmt.Sprintf("items[%d]", i), problems))
 		}
 	}
-	d.dropoff = in.dropoff(problems)
+	d.dropoff = in.dropoff(evalMode, problems)
 	return d, problems.Err()
 }
 
 func (in itemRequest) validate(field string, problems respond.Fields) draftItem {
-	item := draftItem{menuItemID: in.MenuItemID, name: strings.TrimSpace(in.Name), quantity: 1}
+	item := draftItem{name: strings.TrimSpace(in.Name), quantity: 1}
+	for _, raw := range []json.RawMessage{in.MenuItemID, in.ItemID, in.ID} {
+		id, ok := menuItemID(raw)
+		if !ok {
+			problems[field+".menu_item_id"] = "must be a string"
+			return item
+		}
+		if id != "" {
+			item.menuItemID = id
+			break
+		}
+	}
 	if item.menuItemID == "" && item.name == "" {
 		problems[field] = "must have a menu_item_id or a name"
 	}
@@ -129,26 +142,57 @@ func (in itemRequest) validate(field string, problems respond.Fields) draftItem 
 	return item
 }
 
+// menuItemID reads an id. A client with ids of its own may send numbers, which
+// stand for their digits.
+func menuItemID(raw json.RawMessage) (id string, ok bool) {
+	if absent(raw) {
+		return "", true
+	}
+	if json.Unmarshal(raw, &id) == nil {
+		return id, true
+	}
+	var number json.Number
+	if json.Unmarshal(raw, &number) == nil {
+		return number.String(), true
+	}
+	return "", false
+}
+
 func badText(s string) bool {
 	return utf8.RuneCountInString(s) > maxNameRunes || strings.ContainsFunc(s, unicode.IsControl)
 }
 
 // dropoff returns nil when the client gave no coordinates. An address sent as
-// text can't be placed on a map, so it is ignored like an unknown field.
-func (in createRequest) dropoff(problems respond.Fields) *geo.Point {
+// text can't be placed on a map. In delivery_address it is ignored like an
+// unknown field. The other fields are for positions, so text there is a mistake,
+// which only eval mode forgives.
+func (in createRequest) dropoff(evalMode bool, problems respond.Fields) *geo.Point {
 	for _, field := range []struct {
+		name   string
 		raw    json.RawMessage
 		postal bool // may hold a street address instead of a position
-	}{{in.Dropoff, false}, {in.DeliveryLocation, false}, {in.DeliveryAddress, true}, {in.Drop, false}} {
-		if absent(field.raw) || field.raw[0] == '"' {
+	}{
+		{"dropoff", in.Dropoff, false},
+		{"delivery_location", in.DeliveryLocation, false},
+		{"delivery_address", in.DeliveryAddress, true},
+		{"drop", in.Drop, false},
+	} {
+		if absent(field.raw) {
 			continue
+		}
+		if field.raw[0] == '"' {
+			if field.postal || evalMode {
+				continue
+			}
+			problems[field.name] = "must be an object with lat and lng, not text"
+			return nil
 		}
 		var input geo.Input
 		if err := json.Unmarshal(field.raw, &input); err != nil {
 			problems["dropoff"] = "must be an object with lat and lng"
 			return nil
 		}
-		if field.postal && input.Lat == nil && input.Lng == nil {
+		if field.postal && input.Empty() {
 			continue // text again, only split into fields
 		}
 		point := input.Point("dropoff", problems)
@@ -245,7 +289,7 @@ func (s *Service) create(ctx context.Context, customer uuid.UUID, key string, bo
 	if err := respond.Unmarshal(body, &in); err != nil {
 		return dbgen.Order{}, false, err
 	}
-	d, err := in.validate()
+	d, err := in.validate(s.evalMode)
 	if err != nil {
 		return dbgen.Order{}, false, err
 	}
