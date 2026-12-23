@@ -22,6 +22,9 @@ type crowd struct {
 	ignore    float64       // share of offers that get no answer
 	lastGasp  float64       // share accepted right around the deadline
 	ridesFor  time.Duration // from accept to delivery, or up to twice that
+	// departure is when the first delivery may start: when it is closed. Until then
+	// the riders fill up, however slow the machine is. nil means at once.
+	departure chan struct{}
 
 	mu      sync.Mutex
 	winners map[uuid.UUID]uuid.UUID // order to the rider whose accept got a 200
@@ -82,7 +85,7 @@ func (c *crowd) handle(rider actor, o offer) {
 	case dice < c.ignore+c.lastGasp:
 		lastGasp = true
 		deadline := o.ExpiresAt.Add(-c.skew)
-		time.Sleep(time.Until(deadline) + jitter(40*time.Millisecond) - 25*time.Millisecond)
+		time.Sleep(time.Until(deadline) + jitter(80*time.Millisecond) - 60*time.Millisecond)
 	default:
 		time.Sleep(jitter(80 * time.Millisecond))
 	}
@@ -123,6 +126,9 @@ func (c *crowd) handle(rider actor, o offer) {
 
 // deliver takes the order to the customer, unless it was cancelled.
 func (c *crowd) deliver(rider actor, order uuid.UUID) {
+	if c.departure != nil {
+		<-c.departure
+	}
 	time.Sleep(c.ridesFor/2 + jitter(c.ridesFor/2))
 	switch code := c.w.setStatus(order, "PICKED_UP", rider.Token); code {
 	case http.StatusOK:
