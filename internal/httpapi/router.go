@@ -12,6 +12,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
 	"github.com/ROKUMATE/tomato-live/internal/orders"
 	"github.com/ROKUMATE/tomato-live/internal/payments"
+	"github.com/ROKUMATE/tomato-live/internal/riders"
 )
 
 // Deps is what the routes need.
@@ -19,6 +20,7 @@ type Deps struct {
 	Auth     *auth.Service
 	Orders   *orders.Service
 	Payments *payments.Service
+	Riders   *riders.Service
 	// MockPayments adds the route of the mock payment provider, which lets
 	// customers pay without money.
 	MockPayments bool
@@ -51,6 +53,7 @@ func NewRouter(d Deps) *chi.Mux {
 		r.Group(func(r chi.Router) {
 			r.Use(d.Auth.Tokens().Authenticate)
 			d.Orders.Routes(r)
+			d.Riders.Routes(r)
 			if d.MockPayments {
 				r.Post("/payments/mock/pay", d.Payments.MockPay)
 			}

@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"github.com/ROKUMATE/tomato-live/internal/auth"
@@ -24,6 +25,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/platform/logging"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg"
 	"github.com/ROKUMATE/tomato-live/internal/platform/redis"
+	"github.com/ROKUMATE/tomato-live/internal/riders"
 )
 
 const usage = "usage: tomato serve | tomato migrate [up|down|status]"
@@ -68,12 +70,21 @@ func serve(ctx context.Context) error {
 	}
 	defer func() { _ = rdb.Close() }()
 
+	// Runs before the two above close what the background work uses.
+	var background sync.WaitGroup
+	defer background.Wait()
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+
 	accounts := auth.NewService(pool, auth.NewTokens(cfg.JWTSecret, clock.System))
 	if cfg.AdminEmail != "" {
 		if err := accounts.EnsureAdmin(ctx, cfg.AdminEmail, cfg.AdminPassword); err != nil {
 			return err
 		}
 	}
+
+	locations := riders.NewStore(rdb, "", clock.System, cfg.OfflineAfter)
+	background.Go(func() { locations.RunSweeper(ctx) })
 
 	// Listen first: the mock payment provider needs our own address.
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.HTTPAddr)
@@ -88,6 +99,7 @@ func serve(ctx context.Context) error {
 			AutoAccept: cfg.AutoAcceptOnPayment,
 			WebhookURL: localURL(ln) + "/api/payments/webhook",
 		}, clock.System),
+		Riders:       riders.NewService(locations),
 		MockPayments: cfg.MockPayments,
 		Ready: []httpapi.Dependency{
 			{Name: "postgres", Ping: pool.Ping},
@@ -99,7 +111,7 @@ func serve(ctx context.Context) error {
 	}
 	if cfg.EvalMode {
 		slog.Warn("EVAL_MODE is on: anyone can create accounts at /api/eval/actors, and clients set prices")
-		deps.Eval = evalhooks.NewService(pool, accounts.Tokens())
+		deps.Eval = evalhooks.NewService(pool, accounts.Tokens(), locations)
 	}
 	slog.Info("listening", "addr", ln.Addr().String())
 	return httpapi.Serve(ctx, ln, httpapi.NewRouter(deps), cfg.ShutdownTimeout)

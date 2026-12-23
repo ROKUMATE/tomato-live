@@ -17,6 +17,8 @@ func Connect(ctx context.Context, url string) (*goredis.Client, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse redis url: %w", err)
 	}
+	// Without this, a call to a Redis that hangs outlives its context.
+	opts.ContextTimeoutEnabled = true
 	client := goredis.NewClient(opts)
 	ctx, cancel := context.WithTimeout(ctx, connectTimeout)
 	defer cancel()

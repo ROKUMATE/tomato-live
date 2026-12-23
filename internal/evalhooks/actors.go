@@ -5,6 +5,7 @@ package evalhooks
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"math/rand/v2"
 	"net/http"
 
@@ -16,13 +17,15 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
 	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
+	"github.com/ROKUMATE/tomato-live/internal/riders"
 )
 
 const (
 	maxActors        = 1000
 	defaultCapacity  = 2
 	maxCapacity      = 10
-	restaurantRadius = 1000.0 // metres from "near"
+	riderRadius      = 1000.0 // metres from "near"
+	restaurantRadius = 1000.0
 	customerRadius   = 3000.0
 	minPrepMinutes   = 8
 	maxPrepMinutes   = 20
@@ -32,13 +35,15 @@ const (
 
 // Service creates actors.
 type Service struct {
-	pool   *pgxpool.Pool
-	tokens *auth.Tokens
+	pool      *pgxpool.Pool
+	tokens    *auth.Tokens
+	locations *riders.Store
 }
 
-// NewService returns a Service whose actors get tokens from tokens.
-func NewService(pool *pgxpool.Pool, tokens *auth.Tokens) *Service {
-	return &Service{pool: pool, tokens: tokens}
+// NewService returns a Service whose actors get tokens from tokens, and whose
+// riders are placed in locations.
+func NewService(pool *pgxpool.Pool, tokens *auth.Tokens, locations *riders.Store) *Service {
+	return &Service{pool: pool, tokens: tokens, locations: locations}
 }
 
 type actorsRequest struct {
@@ -123,14 +128,16 @@ func (s *Service) create(ctx context.Context, in actorsRequest, near geo.Point, 
 	}
 
 	var err error
-	riders := make([]dbgen.CopyRidersParams, in.Riders)
-	for i := range riders {
+	couriers := make([]dbgen.CopyRidersParams, in.Riders)
+	places := make(map[uuid.UUID]geo.Point, in.Riders)
+	for i := range couriers {
 		a, err := newActor(auth.Rider, fmt.Sprintf("Rider %d", i+1))
 		if err != nil {
 			return out, err
 		}
 		out.Riders[i] = riderActor{actor: a, Capacity: capacity}
-		riders[i] = dbgen.CopyRidersParams{ID: a.ID, Capacity: capacity}
+		couriers[i] = dbgen.CopyRidersParams{ID: a.ID, Capacity: capacity}
+		places[a.ID] = near.RandomWithin(riderRadius)
 	}
 	restaurants := make([]dbgen.CopyRestaurantsParams, in.Restaurants)
 	for i := range restaurants {
@@ -166,7 +173,7 @@ func (s *Service) create(ctx context.Context, in actorsRequest, near geo.Point, 
 		if _, err := q.CopyUsers(ctx, users); err != nil { // the others refer to it
 			return err
 		}
-		if _, err := q.CopyRiders(ctx, riders); err != nil {
+		if _, err := q.CopyRiders(ctx, couriers); err != nil {
 			return err
 		}
 		if _, err := q.CopyRestaurants(ctx, restaurants); err != nil {
@@ -179,8 +186,11 @@ func (s *Service) create(ctx context.Context, in actorsRequest, near geo.Point, 
 		return out, fmt.Errorf("create actors: %w", err)
 	}
 
-	// STEP 3 HOOK: seed the riders' locations here, after the commit. Place each
-	// of out.Riders within 1 km of near, seen now, and add it to riders:seeded
-	// (ARCHITECTURE section 6).
+	// Nobody tells the tests where the riders are, so riders who never ping must
+	// still get offers.
+	if err := s.locations.Seed(ctx, places); err != nil {
+		slog.WarnContext(ctx, "could not place the new riders", "error", err)
+		return out, riders.ErrStoreDown
+	}
 	return out, nil
 }
