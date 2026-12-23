@@ -7,9 +7,15 @@ package dbgen
 import (
 	"time"
 
+	"github.com/ROKUMATE/tomato-live/internal/platform/money"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 )
+
+type Customer struct {
+	ID  uuid.UUID
+	Lat float64
+	Lng float64
+}
 
 type DispatchJob struct {
 	OrderID uuid.UUID
@@ -36,7 +42,7 @@ type Order struct {
 	Status         string
 	PaymentStatus  string
 	Items          []byte
-	Total          pgtype.Numeric
+	Total          money.Money
 	PickupLat      float64
 	PickupLng      float64
 	DropLat        float64
@@ -67,7 +73,7 @@ type OrderEvent struct {
 type PaymentEvent struct {
 	ID         string
 	OrderID    uuid.UUID
-	Amount     pgtype.Numeric
+	Amount     money.Money
 	ReceivedAt time.Time
 }
 

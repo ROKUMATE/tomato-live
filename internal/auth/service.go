@@ -62,9 +62,18 @@ func (s *Service) register(ctx context.Context, in registerRequest) (dbgen.User,
 			return err
 		}
 		switch in.Role {
+		case Customer:
+			if in.Location == nil {
+				return nil
+			}
+			return q.CreateCustomer(ctx, dbgen.CreateCustomerParams{ID: user.ID, Lat: in.point.Lat, Lng: in.point.Lng})
 		case Restaurant:
+			items, err := in.menu.Encode()
+			if err != nil {
+				return fmt.Errorf("encode menu: %w", err)
+			}
 			return q.CreateRestaurant(ctx, dbgen.CreateRestaurantParams{
-				ID: user.ID, Lat: *in.Location.Lat, Lng: *in.Location.Lng, PrepMinutes: *in.PrepMinutes,
+				ID: user.ID, Lat: in.point.Lat, Lng: in.point.Lng, PrepMinutes: *in.PrepMinutes, Menu: items,
 			})
 		case Rider:
 			return q.CreateRider(ctx, dbgen.CreateRiderParams{ID: user.ID, Capacity: *in.Capacity})

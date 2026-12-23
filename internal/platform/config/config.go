@@ -8,6 +8,7 @@ import (
 	"net/mail"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -22,6 +23,7 @@ const (
 type Config struct {
 	HTTPAddr        string
 	DatabaseURL     string
+	DBMaxConns      int32
 	RedisURL        string
 	JWTSecret       string
 	LogLevel        slog.Level
@@ -30,6 +32,14 @@ type Config struct {
 	// empty when no admin is wanted. There is no other way to make an admin.
 	AdminEmail    string
 	AdminPassword string
+	// WebhookSecret signs payment webhooks.
+	WebhookSecret string
+	// AutoAcceptOnPayment moves a paid order to ACCEPTED without waiting for the
+	// restaurant.
+	AutoAcceptOnPayment bool
+	// EvalMode opens /api/eval/actors to anyone and trusts prices sent by
+	// clients. Never turn it on in production.
+	EvalMode bool
 }
 
 // Load reads the settings for `tomato serve`. Pass os.Getenv.
@@ -38,10 +48,15 @@ func Load(getenv func(string) string) (Config, error) {
 	c := Config{
 		HTTPAddr:        r.optional("HTTP_ADDR", ":8080"),
 		DatabaseURL:     r.databaseURL(),
+		DBMaxConns:      r.dbMaxConns(),
 		RedisURL:        r.url("REDIS_URL", "redis://localhost:6379/0", "redis", "rediss"),
 		JWTSecret:       r.jwtSecret(),
 		LogLevel:        r.logLevel(),
 		ShutdownTimeout: r.duration("SHUTDOWN_TIMEOUT", 15*time.Second),
+
+		WebhookSecret:       r.webhookSecret(),
+		AutoAcceptOnPayment: r.boolean("AUTO_ACCEPT_ON_PAYMENT", true),
+		EvalMode:            r.boolean("EVAL_MODE", false),
 	}
 	c.AdminEmail, c.AdminPassword = r.admin()
 	return c, r.err()
@@ -107,6 +122,35 @@ func (r *reader) jwtSecret() string {
 		r.problem("JWT_SECRET must be at least %d characters, got %d", minJWTSecretBytes, len(v))
 	}
 	return v
+}
+
+func (r *reader) webhookSecret() string {
+	v := r.get("WEBHOOK_SECRET")
+	if v == "" {
+		r.problem("WEBHOOK_SECRET is required; it signs payment webhooks")
+	}
+	return v
+}
+
+func (r *reader) dbMaxConns() int32 {
+	n, err := strconv.ParseInt(r.optional("DB_MAX_CONNS", "30"), 10, 32)
+	if err != nil || n < 1 || n > 1000 {
+		r.problem("DB_MAX_CONNS must be a whole number from 1 to 1000")
+		return 0
+	}
+	return int32(n)
+}
+
+func (r *reader) boolean(name string, fallback bool) bool {
+	v := r.get(name)
+	if v == "" {
+		return fallback
+	}
+	b, err := strconv.ParseBool(v)
+	if err != nil {
+		r.problem("%s must be true or false", name)
+	}
+	return b
 }
 
 func (r *reader) logLevel() slog.Level {
