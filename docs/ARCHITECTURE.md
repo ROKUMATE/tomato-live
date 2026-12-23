@@ -185,11 +185,11 @@ If a worker dies, the lease runs out and another picks the order up. `ORDER BY r
 3. Expired: mark it EXPIRED and `UPDATE riders SET load = load - 1`.
 
 **Tick, step B (offer), one tx per candidate, nearest first**
-1. Lock the order again and re-check READY with no rider.
+1. Lock the order again and re-check READY with no rider. If that is no longer so, delete the job, done.
 2. `UPDATE riders SET load = load + 1 WHERE id=$1 AND load < capacity RETURNING id`. No row: roll back, next candidate.
 3. Insert the offer with `expires_at = clock_timestamp() + 30s`, set the job's `run_at` to match, commit.
 4. Unique violation on `one_live_offer`: roll back and stop. Another worker already offered it.
-5. No candidate at all: a transaction of its own locks the order, does nothing if it has a live offer by now, and sets `run_at` to the **next whole second** of the database clock.
+5. No candidate at all: a transaction of its own locks the order, deletes the job if the order is finished, does nothing if it has a live offer by now, and sets `run_at` to the **next whole second** of the database clock.
 
 **Why the next whole second (changed from `clock_timestamp() + 1s`).** `ORDER BY ready_at` can only choose between orders that are due at the same time. With +1s each waiting order keeps a phase of its own. A has waited 10 minutes and is due at 1.0 and 2.0. B has waited 2 seconds and is due at 1.9. A slot frees at 1.5, B wakes up alone at 1.9 and takes it, and A finds nobody at 2.0. This can go on for ever. When all of them are due on the second, the longest-waiting order is leased first. What remains: a brand-new READY order is tried at once, so it can still take a slot that was freed within that second.
 
