@@ -2,7 +2,7 @@
 
 Backend that assigns food orders to the nearest free rider and streams the delivery live. Go, PostgreSQL 16, Redis 7.
 
-Under construction: accounts, schema and infrastructure exist; orders, dispatch and tracking don't yet. See [CONTEXT.md](CONTEXT.md).
+Under construction: accounts, orders and payments work; rider locations, dispatch, tracking and support don't exist yet. See [CONTEXT.md](CONTEXT.md).
 
 ## Run it
 
@@ -13,6 +13,20 @@ make dev
 ```
 
 This creates `.env` with random secrets, then starts the API on <http://localhost:8080>, with its docs at <http://localhost:8080/docs>. If port 8080 is taken: `APP_PORT=18080 make dev`. Stop it with `make down`.
+
+## Try it
+
+`.env.example` turns `EVAL_MODE` on, which adds an endpoint that creates test accounts:
+
+```sh
+curl -s localhost:8080/api/eval/actors -d '{"riders":1,"restaurants":1,"customers":1,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}'
+```
+
+Place an order with the customer's token and an `Idempotency-Key`, pay with `POST /api/payments/mock/pay`, and move it to READY with the restaurant's token. `/docs` describes every call.
+
+**Never use `EVAL_MODE` in production.** Anyone can create accounts, and the server trusts the prices that clients send, so a customer could order anything for ₹1. With it off, every price comes from the restaurant's menu.
+
+If your `.env` is from before orders existed, copy `WEBHOOK_SECRET` and `EVAL_MODE` into it from `.env.example`.
 
 ## Work on it
 
