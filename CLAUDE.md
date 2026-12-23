@@ -16,7 +16,7 @@ Backend for a food-delivery dispatcher, in Go. One binary; Postgres holds the tr
 | `make test` | All Go tests with `-race`. Real Postgres and Redis through testcontainers |
 | `make race` | Dispatch race tests, `-race -count=20` |
 | `make lint` | golangci-lint, plus the `now()` ban in `db/` |
-| `make contract` | Black-box tests in `test/contract` against `BASE_URL` (default `http://localhost:8080`) |
+| `make contract` | Black-box tests in `test/contract` against `BASE_URL` (default `http://localhost:8080`). `FINISHED_ONLY=1` skips what is still `pending(...)`, as CI does |
 | `make sim` | Simulator against `BASE_URL` |
 | `make build` | `bin/tomato` and `bin/sim` |
 
@@ -27,7 +27,9 @@ Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` together to run the tests without D
 
 - Dispatch never runs inside an HTTP handler. Handlers write a `dispatch_jobs` row; workers do the rest.
 - Pings never write to Postgres.
-- Lock order is order, offer, rider. At most one rider row per transaction.
+- Lock order is order, offer, rider. At most one rider row per transaction. Lock the order before inserting any row that refers to it.
+- `orders.status` changes only through `orders.Transition`.
+- Money is `money.Money` (whole paise). No float arithmetic.
 - Expiry uses `clock_timestamp()`, never `now()`, and never the Go clock.
 - Publish (Redis pub/sub) only after the transaction commits.
 - Every error goes through the one envelope: return or write a `respond.APIError`. Never call `http.Error`.
