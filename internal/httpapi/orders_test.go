@@ -242,6 +242,10 @@ func TestOrderPricing(t *testing.T) {
 		{"unknown item with a price", `{"name":"Sushi","price":500}`, "500", ""},
 		{"unknown item without one", `{"name":"Sushi","quantity":2}`, "221", ""},
 		{"unknown id", `{"menu_item_id":"m9"}`, "110.50", ""},
+		{"item_id", `{"item_id":"m2"}`, "20", "20"},
+		{"id", `{"id":"m2"}`, "20", "20"},
+		{"menu_item_id wins over its aliases", `{"id":"m1","item_id":"m1","menu_item_id":"m2"}`, "20", "20"},
+		{"a client's own numeric id", `{"id":7,"name":"Chai"}`, "20", "20"},
 		{"several", `{"menu_item_id":"m1"},{"menu_item_id":"m2","quantity":3}`, "170.50", "170.50"},
 	}
 	for _, mode := range []string{"eval", "prod"} {
@@ -292,6 +296,10 @@ func TestDropoff(t *testing.T) {
 			if got.Dropoff.Lat != 12.5 || got.Dropoff.Lng != 77.5 {
 				t.Errorf("goes to %+v", got.Dropoff)
 			}
+			got = decode[order](t, a.place(t, home.Token, uuid.NewString(), body(`,"`+field+`":{"latitude":12.5,"longitude":77.5}`)), http.StatusCreated)
+			if got.Dropoff.Lat != 12.5 || got.Dropoff.Lng != 77.5 {
+				t.Errorf("with the long names it goes to %+v", got.Dropoff)
+			}
 		})
 	}
 	for name, field := range map[string]string{
@@ -308,6 +316,29 @@ func TestDropoff(t *testing.T) {
 			rec := a.place(t, homeless.Token, uuid.NewString(), body(field))
 			assertFields(t, assertError(t, rec, http.StatusBadRequest, "VALIDATION_FAILED"), "dropoff")
 		})
+	}
+}
+
+// Text in a field meant for a position is a mistake that only eval mode forgives.
+func TestDropoffAsText(t *testing.T) {
+	t.Parallel()
+	for _, evalOff := range []bool{false, true} {
+		a := newAPIWith(t, options{evalOff: evalOff})
+		restaurant := a.registerActor(t, strings.Replace(registerRestaurant, `"name"`, testMenu+`,"name"`, 1))
+		home := a.registerActor(t, strings.Replace(registerCustomer, `"name"`, `"location":{"lat":1.5,"lng":2.5},"name"`, 1))
+		for _, field := range []string{"dropoff", "delivery_location", "drop", "delivery_address"} {
+			t.Run(fmt.Sprintf("%s, eval mode %t", field, !evalOff), func(t *testing.T) {
+				rec := a.place(t, home.Token, uuid.NewString(),
+					fmt.Sprintf(`{"restaurant_id":%q,"items":[{"name":"Chai"}],%q:"12 MG Road"}`, restaurant.ID, field))
+				if evalOff && field != "delivery_address" {
+					assertFields(t, assertError(t, rec, http.StatusBadRequest, "VALIDATION_FAILED"), field)
+					return
+				}
+				if got := decode[order](t, rec, http.StatusCreated); got.Dropoff.Lat != 1.5 || got.Dropoff.Lng != 2.5 {
+					t.Errorf("goes to %+v, want the stored address", got.Dropoff)
+				}
+			})
+		}
 	}
 }
 
@@ -336,6 +367,9 @@ func TestInvalidOrders(t *testing.T) {
 		{"half a dropoff", strings.Replace(valid, `"lat":12.98,`, ``, 1), []string{"dropoff.lat"}},
 		{"control character", strings.Replace(valid, `Masala`, `\u0000`, 1), []string{"items[0].name"}},
 		{"control character in the menu item id", strings.Replace(valid, `"name":"Masala Dosa"`, `"menu_item_id":"m\u0000"`, 1), []string{"items[0].menu_item_id"}},
+		{"control character in an alias", strings.Replace(valid, `"name":"Masala Dosa"`, `"id":"m\u0000"`, 1), []string{"items[0].menu_item_id"}},
+		{"menu item id is an object", strings.Replace(valid, `"name":"Masala Dosa"`, `"item_id":{}`, 1), []string{"items[0].menu_item_id"}},
+		{"long name off the map", strings.Replace(valid, `"lat":12.98`, `"latitude":91`, 1), []string{"dropoff.lat"}},
 		{"menu item id too long", strings.Replace(valid, `"name":"Masala Dosa"`, `"menu_item_id":"`+strings.Repeat("m", 201)+`"`, 1), []string{"items[0].menu_item_id"}},
 	}
 	for _, tt := range tests {

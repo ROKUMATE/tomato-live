@@ -113,10 +113,11 @@ paths:
         of the menu's first dish for an unknown item without one. Otherwise unknown items are a 400.
 
         **Dropoff.** Without one, the order goes to your stored location; with neither, it is a 400.
-        A street address sent as text can't be placed on a map, and is ignored.
+        A street address can't be placed on a map: text in `delivery_address` is ignored. Text in
+        `dropoff`, `delivery_location` or `drop` is a 400, or ignored with `EVAL_MODE=true`.
 
-        **Aliases.** `restaurantId`; `qty`; `unit_price`; `delivery_location`, `delivery_address`, `drop`.
-        Unknown fields are ignored.
+        **Aliases.** `restaurantId`; `item_id` and `id` for `menu_item_id`; `qty`; `unit_price`;
+        `delivery_location`, `delivery_address`, `drop`; `latitude` and `longitude`. Unknown fields are ignored.
       security: [{bearerAuth: []}]
       parameters:
         - name: Idempotency-Key
@@ -688,6 +689,7 @@ components:
 
     Point:
       type: object
+      description: '`latitude` and `longitude` are accepted as aliases in requests'
       required: [lat, lng]
       properties:
         lat: {type: number, format: double, minimum: -90, maximum: 90}

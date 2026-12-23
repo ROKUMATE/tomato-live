@@ -122,7 +122,7 @@ An assigned order stays READY with `rider_id` set. Don't invent an ASSIGNED stat
 {"restaurant_id": "…", "items": [{"name": "Masala Dosa", "quantity": 2, "price": 120}], "dropoff": {"lat": 12.97, "lng": 77.59}}
 ```
 
-Aliases: `restaurantId`; `qty`; `unit_price`; `delivery_location`, `delivery_address`, `drop`. Missing dropoff uses the customer's stored address (`customers`), and with neither it is a 400. A `delivery_address` sent as text has no coordinates, so it is ignored like an unknown field. `menu_item_id` always uses the server's menu price. Client-supplied prices are honoured only in EVAL_MODE, and an item with no price there uses the restaurant's default menu price, which is that of the first dish on its menu. Outside EVAL_MODE, unknown items are a 400. Say this in the README, since trusting client prices in production would be a real bug.
+Aliases: `restaurantId`; `item_id`, `id` (for `menu_item_id`); `qty`; `unit_price`; `delivery_location`, `delivery_address`, `drop`; and `latitude`, `longitude` in every position. Missing dropoff uses the customer's stored address (`customers`), and with neither it is a 400. A `delivery_address` sent as text has no coordinates, so it is ignored like an unknown field. Text in `dropoff`, `delivery_location` or `drop` is a mistake: a 400, except in EVAL_MODE, which ignores it. `menu_item_id` always uses the server's menu price. Client-supplied prices are honoured only in EVAL_MODE, and an item with no price there uses the restaurant's default menu price, which is that of the first dish on its menu. Outside EVAL_MODE, unknown items are a 400. Say this in the README, since trusting client prices in production would be a real bug.
 
 ## 6. Rider locations
 
