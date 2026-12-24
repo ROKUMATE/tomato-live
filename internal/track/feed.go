@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"math"
 	"runtime/debug"
 	"time"
 
@@ -37,6 +38,16 @@ type payload struct {
 	orders.Live
 }
 
+// stage is how far a client is. A snapshot must not be older than the client, so
+// one who joins during a read waits for the next.
+type stage int
+
+const (
+	joined   stage = iota
+	waiting        // the read that is going on began after they joined
+	welcomed       // they got their snapshot, and get every event
+)
+
 // feed is one order with everybody who follows it.
 type feed struct {
 	hub          *Hub
@@ -46,7 +57,7 @@ type feed struct {
 	signal       chan struct{} // something below is new
 
 	// Guarded by hub.mu.
-	clients      map[*client]bool // true once they got their snapshot
+	clients      map[*client]stage
 	riderChannel string           // "" until there is a rider
 	changed      bool             // the order has to be read again
 	moved        *riders.Position // a ping that nobody has looked at yet
@@ -81,6 +92,13 @@ func (f *feed) run(ctx context.Context) {
 		f.hub.mu.Lock()
 		changed, moved := f.changed || due, f.moved
 		f.changed, f.moved = false, nil
+		if changed {
+			for c, at := range f.clients {
+				if at == joined {
+					f.clients[c] = waiting
+				}
+			}
+		}
 		f.hub.mu.Unlock()
 
 		if changed {
@@ -109,12 +127,20 @@ func (f *feed) step(ctx context.Context, moved *riders.Position, changed bool) (
 	return nil
 }
 
-// see takes a position that is newer than the one we know. The same ping comes
-// twice, from the channel and from the hash, and rounded differently.
+// see takes a position, unless it is older than the one we know, or the same one.
 func (f *feed) see(at *riders.Position) {
-	if at != nil && (f.at == nil || at.SeenAt.After(f.at.SeenAt)) {
-		f.at = at
+	if at == nil || f.at != nil && (at.SeenAt.Before(f.at.SeenAt) || samePing(at, f.at)) {
+		return
 	}
+	f.at = at
+}
+
+// samePing recognises a ping that comes twice, from the channel and from the hash.
+// They are rounded differently. The time alone is not enough: two pings may share
+// a millisecond.
+func samePing(a, b *riders.Position) bool {
+	const same = 1e-9 // degrees, a tenth of a millimetre
+	return a.SeenAt.Equal(b.SeenAt) && math.Abs(a.At.Lat-b.At.Lat) < same && math.Abs(a.At.Lng-b.At.Lng) < same
 }
 
 // read loads the order, tells the clients what happened since the last time, and
@@ -186,7 +212,7 @@ func (f *feed) update() {
 		return
 	}
 	if orders.Status(f.order.Status).Finished() {
-		f.each(true, (*client).finish)
+		f.each(welcomed, (*client).finish)
 		return
 	}
 	now := f.view(f.order)
@@ -215,9 +241,9 @@ func deref[T any](p *T) (v T) {
 func (f *feed) welcome() {
 	event := f.encode(eventSnapshot, f.order)
 	finished := orders.Status(f.order.Status).Finished()
-	f.each(false, func(c *client) {
+	f.each(waiting, func(c *client) {
 		c.push(eventSnapshot, event)
-		f.clients[c] = true
+		f.clients[c] = welcomed
 		if finished {
 			c.finish()
 		}
@@ -227,15 +253,15 @@ func (f *feed) welcome() {
 // send gives an event to every client who has had their snapshot.
 func (f *feed) send(kind string, order dbgen.Order) {
 	event := f.encode(kind, order)
-	f.each(true, func(c *client) { c.push(kind, event) })
+	f.each(welcomed, func(c *client) { c.push(kind, event) })
 }
 
-// each calls do for the clients with, or without, a snapshot.
-func (f *feed) each(welcomed bool, do func(*client)) {
+// each calls do for the clients at a stage.
+func (f *feed) each(at stage, do func(*client)) {
 	f.hub.mu.Lock()
 	defer f.hub.mu.Unlock()
-	for c, has := range f.clients {
-		if has == welcomed {
+	for c, now := range f.clients {
+		if now == at {
 			do(c)
 		}
 	}

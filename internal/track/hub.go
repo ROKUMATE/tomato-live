@@ -178,14 +178,14 @@ func (h *Hub) join(order uuid.UUID) (c *client, leave func(), ok bool) {
 		ctx, stop := context.WithCancel(context.Background())
 		f = &feed{
 			hub: h, id: order, orderChannel: h.store.OrderChannel(order), stop: stop,
-			signal: make(chan struct{}, 1), clients: map[*client]bool{},
+			signal: make(chan struct{}, 1), clients: map[*client]stage{},
 		}
 		h.feeds[order] = f
 		h.need(f, f.orderChannel)
 		h.running.Go(func() { f.run(ctx) })
 	}
 	c = newClient()
-	f.clients[c] = false
+	f.clients[c] = joined
 	f.changed = true // so that the snapshot is a fresh one
 	f.wake()
 	return c, func() { h.leave(f, c) }, true

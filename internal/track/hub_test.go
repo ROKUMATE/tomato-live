@@ -319,6 +319,22 @@ func TestSilentRiderBecomesStale(t *testing.T) {
 	c.next("fresh location", func(p payload) bool { return p.Type == eventLocation && !p.Rider.Stale })
 }
 
+// The clock has milliseconds, and two pings may share one.
+func TestTwoPingsInOneMillisecond(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	rider := f.rider()
+	c := f.join(f.order("PICKED_UP", &rider))
+	c.nextOf(eventSnapshot)
+	for i := range 20 { // the clock stands still
+		at := north(float64(i) * 100)
+		f.ping(rider, at)
+		c.next("location at the new place", func(p payload) bool {
+			return p.Type == eventLocation && math.Abs(*p.Rider.Lat-at.Lat) < 1e-9
+		})
+	}
+}
+
 func TestSeededRider(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
