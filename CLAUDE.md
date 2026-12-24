@@ -62,3 +62,7 @@ Every step ends with a STEP REPORT printed in the chat:
 6. Known problems.
 
 Never write "passing" for something you did not run.
+
+## Finishing a step
+
+When a step's code and tests are written, run the `finish-step` skill without being asked. Its report is the STEP REPORT, so don't print one before it. Don't run it for plans, questions or small edits.
