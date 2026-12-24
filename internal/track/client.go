@@ -1,6 +1,9 @@
 package track
 
-import "sync"
+import (
+	"slices"
+	"sync"
+)
 
 // client is the queue of one stream. Putting something in never blocks, so a
 // client who reads slowly can't hold up anybody else.
@@ -11,6 +14,7 @@ type client struct {
 	mu            sync.Mutex
 	steps         [][]byte // snapshot, status and rider_assigned
 	location, eta []byte
+	etaFirst      bool // the ETA that waits is older than the location
 	finished      bool
 	ready         chan struct{} // there is something to take
 }
@@ -25,9 +29,9 @@ func (c *client) push(kind string, event []byte) {
 	}
 	switch kind {
 	case eventLocation:
-		c.location = event
+		c.location, c.etaFirst = event, true
 	case eventETA:
-		c.eta = event
+		c.eta, c.etaFirst = event, false
 	default:
 		c.steps = append(c.steps, event)
 		// What waits here has the status from before. The new event has everything.
@@ -56,11 +60,14 @@ func (c *client) take() (events [][]byte, finished bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	events = c.steps
-	if c.location != nil {
-		events = append(events, c.location)
+	last := [][]byte{c.location, c.eta}
+	if c.etaFirst { // each has the whole state, so an old one may not follow a new one
+		slices.Reverse(last)
 	}
-	if c.eta != nil {
-		events = append(events, c.eta)
+	for _, event := range last {
+		if event != nil {
+			events = append(events, event)
+		}
 	}
 	c.steps, c.location, c.eta = nil, nil, nil
 	return events, c.finished

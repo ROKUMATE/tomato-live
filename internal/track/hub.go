@@ -21,8 +21,8 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 )
 
-// subscribeTimeout bounds one call to Redis. Its client subscribes again by itself
-// when it reconnects.
+// subscribeTimeout bounds one call to Redis, and is how long we wait after one that
+// failed. Its client subscribes again by itself when it reconnects.
 const subscribeTimeout = time.Second
 
 // Hub knows who follows what.
@@ -89,7 +89,7 @@ func (h *Hub) closeAll() {
 // subscribe keeps the Redis subscriptions equal to the keys of h.channels. It is
 // the only one that subscribes, so that a Redis that hangs holds up nobody else.
 func (h *Hub) subscribe(ctx context.Context, ps *goredis.PubSub) {
-	have := map[string]struct{}{}
+	have := map[string]bool{} // false when it failed
 	for {
 		select {
 		case <-ctx.Done():
@@ -99,9 +99,9 @@ func (h *Hub) subscribe(ctx context.Context, ps *goredis.PubSub) {
 		var add, remove []string
 		h.mu.Lock()
 		for name := range h.channels {
-			if _, ok := have[name]; !ok {
+			if !have[name] {
 				add = append(add, name)
-				have[name] = struct{}{}
+				have[name] = true
 			}
 		}
 		for name := range have {
@@ -111,21 +111,29 @@ func (h *Hub) subscribe(ctx context.Context, ps *goredis.PubSub) {
 			}
 		}
 		h.mu.Unlock()
-		// Even a call that fails is remembered by ps, and made good when it reconnects.
-		h.call(ctx, add, ps.Subscribe)
-		h.call(ctx, remove, ps.Unsubscribe)
+		// When a call fails, ps may connect again before it has noted the new channels,
+		// and then nothing would ever subscribe to them.
+		if !h.call(ctx, add, ps.Subscribe) {
+			for _, name := range add {
+				have[name] = false
+			}
+			time.AfterFunc(subscribeTimeout, h.wakeSubscriber)
+		}
+		h.call(ctx, remove, ps.Unsubscribe) // one that fails is made good by the new connection
 	}
 }
 
-func (h *Hub) call(ctx context.Context, channels []string, do func(context.Context, ...string) error) {
+func (h *Hub) call(ctx context.Context, channels []string, do func(context.Context, ...string) error) (ok bool) {
 	if len(channels) == 0 {
-		return // to go-redis, unsubscribing from nothing means from everything
+		return true // to go-redis, unsubscribing from nothing means from everything
 	}
 	ctx, cancel := context.WithTimeout(ctx, subscribeTimeout)
 	defer cancel()
-	if err := do(ctx, channels...); err != nil && h.closing.Err() == nil {
+	err := do(ctx, channels...)
+	if err != nil && h.closing.Err() == nil {
 		slog.WarnContext(ctx, "live tracking can't reach Redis, orders are only read every few seconds", "error", err)
 	}
+	return err == nil
 }
 
 // route hands a message to the feeds that need it.

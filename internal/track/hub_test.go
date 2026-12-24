@@ -1,16 +1,21 @@
 package track
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"math"
+	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ROKUMATE/tomato-live/internal/orders"
 	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
@@ -286,6 +291,11 @@ func TestSlowReader(t *testing.T) {
 	assertTake("snapshot new new-eta", false)
 	assertTake("", false)
 
+	push(eventLocation, "here")
+	push(eventETA, "eta-of-here")
+	push(eventLocation, "there") // with the same ETA
+	assertTake("eta-of-here there", false)
+
 	push(eventLocation, "at-the-restaurant")
 	push(eventStatus, "PICKED_UP")
 	push(eventLocation, "on-the-way")
@@ -332,6 +342,61 @@ func TestTwoPingsInOneMillisecond(t *testing.T) {
 		c.next("location at the new place", func(p payload) bool {
 			return p.Type == eventLocation && math.Abs(*p.Rider.Lat-at.Lat) < 1e-9
 		})
+	}
+}
+
+// brokenConn is a connection that breaks when somebody subscribes while broken is
+// set. Whoever reads from it doesn't notice.
+type brokenConn struct {
+	net.Conn
+	broken *atomic.Bool
+}
+
+func (c brokenConn) Write(b []byte) (int, error) {
+	if bytes.Contains(b, []byte("\r\nsubscribe\r\n")) && c.broken.CompareAndSwap(true, false) {
+		return 0, errors.New("broken pipe")
+	}
+	return c.Conn.Write(b)
+}
+
+// When a subscription fails, go-redis connects again, but without the new channel.
+func TestSubscriptionThatFailsIsRepeated(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	var broken atomic.Bool
+	opts := *testkit.Redis(t).Options()
+	opts.Dialer = func(ctx context.Context, network, addr string) (net.Conn, error) {
+		conn, err := (&net.Dialer{}).DialContext(ctx, network, addr)
+		return brokenConn{conn, &broken}, err
+	}
+	rdb := goredis.NewClient(&opts)
+	t.Cleanup(func() { _ = rdb.Close() })
+	f.store = riders.NewStore(rdb, testkit.RedisPrefix(), f.hub.now, time.Minute)
+	f.hub = NewHub(f.pool, f.store, f.hub.now)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() { f.hub.Run(ctx); close(done) }()
+	t.Cleanup(func() { cancel(); <-done })
+
+	f.join(f.order("PLACED", nil)).nextOf(eventSnapshot) // now there is a connection
+	order := f.order("PLACED", nil)
+	broken.Store(true)
+	c := f.join(order)
+	c.nextOf(eventSnapshot)
+	for deadline := time.Now().Add(soon); ; time.Sleep(10 * time.Millisecond) {
+		n, err := rdb.PubSubNumSub(t.Context(), f.store.OrderChannel(order)).Result()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n[f.store.OrderChannel(order)] == 1 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no subscription within %v", soon)
+		}
+	}
+	if broken.Load() {
+		t.Error("nothing broke, so this test proves nothing")
 	}
 }
 
