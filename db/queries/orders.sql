@@ -27,7 +27,8 @@ WHERE (sqlc.narg('customer_id')::uuid IS NULL OR customer_id = sqlc.narg('custom
 ORDER BY placed_at DESC, id DESC
 LIMIT @max_rows;
 
--- SetOrderStatus writes a status with its timestamp. Only orders.Transition may
+-- SetOrderStatus writes a status with its timestamp. The move to ACCEPTED also
+-- sets promised_at, once: that many seconds from now. Only orders.Transition may
 -- call it.
 -- name: SetOrderStatus :one
 UPDATE orders SET
@@ -37,7 +38,10 @@ UPDATE orders SET
     ready_at       = CASE WHEN @status = 'READY' THEN clock_timestamp() ELSE ready_at END,
     picked_up_at   = CASE WHEN @status = 'PICKED_UP' THEN clock_timestamp() ELSE picked_up_at END,
     delivered_at   = CASE WHEN @status = 'DELIVERED' THEN clock_timestamp() ELSE delivered_at END,
-    cancelled_at   = CASE WHEN @status = 'CANCELLED' THEN clock_timestamp() ELSE cancelled_at END
+    cancelled_at   = CASE WHEN @status = 'CANCELLED' THEN clock_timestamp() ELSE cancelled_at END,
+    promised_at    = CASE WHEN @status = 'ACCEPTED'
+                          THEN COALESCE(promised_at, clock_timestamp() + make_interval(secs => @promise_seconds::float8))
+                          ELSE promised_at END
 WHERE id = @id
 RETURNING *;
 
@@ -61,3 +65,13 @@ RETURNING *;
 
 -- name: ReleaseRiderSlot :exec
 UPDATE riders SET load = load - 1 WHERE id = @id;
+
+-- ListRiderStops returns the orders a rider still has to deliver, in the order in
+-- which we expect them to: what they carry first, and then what they accepted
+-- first. So an order that is accepted later never delays an earlier one.
+-- name: ListRiderStops :many
+SELECT o.id, o.status, o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
+FROM orders o
+LEFT JOIN offers f ON f.order_id = o.id AND f.status = 'ACCEPTED'
+WHERE o.rider_id = @rider_id AND o.status IN ('READY', 'PICKED_UP')
+ORDER BY o.picked_up_at NULLS LAST, f.responded_at, o.id;
