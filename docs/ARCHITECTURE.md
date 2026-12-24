@@ -242,13 +242,22 @@ The same rider repeating a successful accept gets 200 with the same body, becaus
 {"order_id":"…","status":"PICKED_UP","rider":{"id":"…","lat":12.97,"lng":77.59,"updated_at":"…","stale":false},"eta_seconds":540,"eta_at":"…"}
 ```
 
-- The hub subscribes to `order:{id}`, and to `rider:{id}:loc` once a rider is assigned. ETA is computed at the gateway, so pings never touch Postgres.
-- Pub/sub can drop messages, so each stream also re-reads its order from Postgres every 5s and sends anything that changed.
-- `: ping` comment every 15s, `X-Accel-Buffering: no`, flush after each event, no server write timeout on this route. Send the final status, then close on DELIVERED or CANCELLED.
-- Auth by `Authorization` header, or `?access_token=` because `EventSource` can't set headers. Strip that parameter from logs.
-- Rider location is visible only to that order's customer, rider, restaurant and admins.
+- Every event also has its name as `type`, for clients that read only the data lines.
+- **Publishing.** Whoever commits a change that customers can see publishes `changed` to `order:{id}` after the commit: a status, a payment, a rider assigned, an offer declined or expired. The message says nothing else. Subscribers read the order from Postgres, so an old or late message can't show an old status. If publishing fails, it is logged, and the request succeeds.
+- **One feed per followed order**, shared by everybody who follows it, and one Redis connection per process. The feed subscribes to `order:{id}`, and to `rider:{id}:loc` once a rider is assigned. ETA is computed at the gateway, so pings never touch Postgres.
+- Pub/sub can drop messages, so each feed also re-reads its order from Postgres every 5s and sends anything that changed. It also re-reads when a subscription begins, which covers the moment before it and every reconnect.
+- **No status is skipped.** A payment, ACCEPTED and READY may commit within milliseconds, so one read can find several steps. The feed sends each of them, in order.
+- **Slow clients.** Each client has a queue that never blocks the feed. It keeps every status, of which an order has only a few, and only the newest location and ETA. A status throws away the location that waits before it, so an old status can't follow a new one.
+- `: ping` comment every 15s, `X-Accel-Buffering: no`, flush after each event. The server's read and write timeouts are off on this route. Instead every write has 10s, or a client that stops reading would hold a goroutine for ever. Send the final status, then close on DELIVERED or CANCELLED. A shutdown closes all streams first, because `http.Server.Shutdown` would wait for them.
+- Auth by `Authorization` header, or `?access_token=` because `EventSource` can't set headers. Only this route reads that parameter, and it is taken out of the URL before anything can log it.
+- Rider location is visible only to that order's customer, rider, restaurant and admins, and only until the order is finished. Otherwise a customer could follow the rider to the next one's home.
+- `GET /api/orders/{id}` has the same `rider`, `eta_seconds` and `eta_at`. Without Redis, the rider has no position.
 
 **ETA** = travel to restaurant (or remaining prep time, whichever is longer) + 2 min handoff + travel to customer + extra stops if the rider is carrying a second order. Travel = haversine × 1.35 ÷ speed, with speed the smoothed `v` clamped to 3–10 m/s so a red light doesn't push the ETA to infinity. With no rider yet, assume a 2 km approach. No ping for 20s sets `stale: true` and keeps the last ETA. Never negative, and 0 on delivery.
+
+With two orders, the rider delivers what they carry before the next pickup, and otherwise goes by which order they accepted first. So a new order never delays an earlier one. Each stop for another customer costs its way and 2 minutes at the door. A seeded rider has no `rider:{id}` hash: their position comes from `geo:riders`, always as `stale`.
+
+**Promise.** `orders.promised_at` is set once, when the order becomes ACCEPTED: the ETA of that moment, so with a full prep time and no rider yet, plus 5 minutes. An order is late after that.
 
 ## 9. Payment webhook
 
