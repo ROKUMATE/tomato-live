@@ -34,6 +34,8 @@ type Offer struct {
 	ExpiresAt   time.Time
 	RespondedAt *time.Time
 	BatchedWith *uuid.UUID
+	SurgeRatio  *float64
+	Surge       bool
 }
 
 type Order struct {

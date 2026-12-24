@@ -56,6 +56,10 @@ type Config struct {
 	// within DispatchMaxRadius when nobody there is free.
 	DispatchRadius    float64
 	DispatchMaxRadius float64
+	// Surge measures where riders are scarce. There, riders are looked for within
+	// DispatchSurgeRadius metres when nobody closer is free.
+	Surge               bool
+	DispatchSurgeRadius float64
 
 	// Batching lets one rider fetch two orders of a restaurant whose customers are
 	// close to each other.
@@ -93,13 +97,15 @@ func Load(getenv func(string) string) (Config, error) {
 		MockPayments:        r.boolean("MOCK_PAYMENTS", false),
 		EvalMode:            r.boolean("EVAL_MODE", false),
 
-		OfferTTL:          r.duration("OFFER_TTL", 30*time.Second),
-		OfflineAfter:      r.duration("OFFLINE_AFTER", 60*time.Second),
-		DispatchWorkers:   r.integer("DISPATCH_WORKERS", 8, 0, 200),
-		DispatchRadius:    float64(r.integer("DISPATCH_RADIUS_M", 5000, 1, maxRadius)),
-		DispatchMaxRadius: float64(r.integer("DISPATCH_MAX_RADIUS_M", 8000, 1, maxRadius)),
+		OfferTTL:            r.duration("OFFER_TTL", 30*time.Second),
+		OfflineAfter:        r.duration("OFFLINE_AFTER", 60*time.Second),
+		DispatchWorkers:     r.integer("DISPATCH_WORKERS", 8, 0, 200),
+		DispatchRadius:      float64(r.integer("DISPATCH_RADIUS_M", 5000, 1, maxRadius)),
+		DispatchMaxRadius:   float64(r.integer("DISPATCH_MAX_RADIUS_M", 8000, 1, maxRadius)),
+		DispatchSurgeRadius: float64(r.integer("DISPATCH_SURGE_RADIUS_M", 12_000, 1, maxRadius)),
 
 		Batching:     r.boolean("BATCHING", true),
+		Surge:        r.boolean("SURGE", true),
 		RateLimit:    r.boolean("RATE_LIMIT", true),
 		TrustedProxy: r.boolean("TRUSTED_PROXY", false),
 
@@ -109,6 +115,9 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if c.DispatchMaxRadius < c.DispatchRadius {
 		r.problem("DISPATCH_MAX_RADIUS_M must not be smaller than DISPATCH_RADIUS_M")
+	}
+	if c.Surge && c.DispatchSurgeRadius < c.DispatchMaxRadius {
+		r.problem("DISPATCH_SURGE_RADIUS_M must not be smaller than DISPATCH_MAX_RADIUS_M")
 	}
 	c.AdminEmail, c.AdminPassword = r.admin()
 	return c, r.err()

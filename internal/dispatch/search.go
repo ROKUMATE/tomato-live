@@ -22,6 +22,8 @@ const (
 
 	// Two orders make a pair when their customers are at most batchDrop metres apart.
 	batchDrop = 1500
+	// In a surge riders are scarce, so a longer trip is better than none.
+	surgeBatchDrop = 3000
 	// The rider who already has the first one may be this much further from the
 	// restaurant than the nearest rider, and no more.
 	batchDetour = 500
@@ -38,6 +40,9 @@ type candidate struct {
 	stranger bool // from another test run than the restaurant
 	// batchedWith is the order that they can deliver on the same trip.
 	batchedWith *uuid.UUID
+	// What the surge meter said when they were found.
+	surge      bool
+	surgeRatio *float64 // nil when it said nothing
 }
 
 // rank puts the riders of other test runs last. Within a run, those who refused
@@ -60,17 +65,31 @@ func (c candidate) rank() int {
 // and by distance within a rank, but for those who can deliver two orders on one
 // trip. It is empty when nobody can take the order now.
 func (d *Dispatcher) candidates(ctx context.Context, orderID uuid.UUID, pickup geo.Point) ([]candidate, error) {
-	found, err := d.nearest(ctx, orderID, pickup)
-	if err != nil || len(found) == 0 || !d.cfg.Batching {
-		return found, err
+	reading, measured := d.cfg.Surge.At(pickup)
+	radii, drop := []float64{d.cfg.Radius, d.cfg.MaxRadius}, float64(batchDrop)
+	if reading.Surging {
+		radii, drop = append(radii, d.cfg.SurgeRadius), surgeBatchDrop
 	}
-	return d.preferPairs(ctx, orderID, pickup, found)
+	found, err := d.nearest(ctx, orderID, pickup, radii)
+	if err == nil && len(found) > 0 && d.cfg.Batching {
+		found, err = d.preferPairs(ctx, orderID, pickup, drop, found)
+	}
+	if err != nil {
+		return nil, err
+	}
+	if measured {
+		for i := range found {
+			found[i].surge, found[i].surgeRatio = reading.Surging, &reading.Ratio
+		}
+	}
+	return found, nil
 }
 
 // preferPairs moves the riders who can deliver this order together with one that
-// they have accepted already to the front of their rank. That decides only who is
-// asked first: a slot is reserved for them like for everybody else.
-func (d *Dispatcher) preferPairs(ctx context.Context, orderID uuid.UUID, pickup geo.Point, found []candidate) ([]candidate, error) {
+// they have accepted already to the front of their rank. Its customer lives at most
+// drop metres from ours. That decides only who is asked first: a slot is reserved for
+// them like for everybody else.
+func (d *Dispatcher) preferPairs(ctx context.Context, orderID uuid.UUID, pickup geo.Point, drop float64, found []candidate) ([]candidate, error) {
 	rows, err := dbgen.New(d.pool).ListMates(ctx, orderID)
 	if err != nil {
 		return nil, fmt.Errorf("find orders to batch with: %w", err)
@@ -82,7 +101,7 @@ func (d *Dispatcher) preferPairs(ctx context.Context, orderID uuid.UUID, pickup 
 	mates := map[uuid.UUID]mate{} // by rider, with the closest dropoff
 	for _, row := range rows {
 		apart := geo.Point{Lat: row.OwnDropLat, Lng: row.OwnDropLng}.DistanceTo(geo.Point{Lat: row.DropLat, Lng: row.DropLng})
-		if best, ok := mates[row.RiderID]; apart <= batchDrop && (!ok || apart < best.apart) {
+		if best, ok := mates[row.RiderID]; apart <= drop && (!ok || apart < best.apart) {
 			mates[row.RiderID] = mate{row.ID, apart}
 		}
 	}
@@ -137,13 +156,13 @@ func (d *Dispatcher) preferPairs(ctx context.Context, orderID uuid.UUID, pickup 
 //
 // The nearest 50 are not always enough. They can all be full, or all be seeded
 // while a rider who really pinged is just behind them. So it doubles the count
-// until it sees a rider of the best rank or has seen the whole circle. It uses the
-// larger circle only when the first has nobody but riders who refused the order or
-// belong to another test run.
-func (d *Dispatcher) nearest(ctx context.Context, orderID uuid.UUID, pickup geo.Point) ([]candidate, error) {
-	radius, count := d.cfg.Radius, firstCount
+// until it sees a rider of the best rank or has seen the whole circle. It goes on to
+// the next larger circle of radii only when this one has nobody but riders who
+// refused the order or belong to another test run.
+func (d *Dispatcher) nearest(ctx context.Context, orderID uuid.UUID, pickup geo.Point, radii []float64) ([]candidate, error) {
+	count := firstCount
 	for round := 1; ; round++ {
-		nearby, all, err := d.riders.Nearest(ctx, pickup, radius, count)
+		nearby, all, err := d.riders.Nearest(ctx, pickup, radii[0], count)
 		if err != nil {
 			return nil, fmt.Errorf("%w: %w", errBlind, err)
 		}
@@ -152,14 +171,14 @@ func (d *Dispatcher) nearest(ctx context.Context, orderID uuid.UUID, pickup geo.
 			return nil, err
 		}
 		fresh := len(found) > 0 && !found[0].refused && !found[0].stranger // sorted, so the first tells
-		widest := radius >= d.cfg.MaxRadius
+		widest := len(radii) == 1
 		switch {
 		case len(found) > 0 && found[0].rank() == 0:
 			return found, nil
 		case all && (fresh || widest):
 			return found, nil
 		case !fresh && !widest && (all || round >= roundsBeforeWidening):
-			radius = d.cfg.MaxRadius
+			radii = radii[1:]
 		}
 		if !all {
 			count *= 2

@@ -362,7 +362,7 @@ func (q *Queries) ReleaseRiderSlot(ctx context.Context, id uuid.UUID) error {
 const revokeLiveOffer = `-- name: RevokeLiveOffer :one
 UPDATE offers SET status = 'REVOKED', responded_at = clock_timestamp()
 WHERE order_id = $1 AND status IN ('PENDING', 'ACCEPTED')
-RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with
+RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with, surge_ratio, surge
 `
 
 // RevokeLiveOffer returns the offer whose rider gets the slot back, or no row when
@@ -380,6 +380,8 @@ func (q *Queries) RevokeLiveOffer(ctx context.Context, orderID uuid.UUID) (Offer
 		&i.ExpiresAt,
 		&i.RespondedAt,
 		&i.BatchedWith,
+		&i.SurgeRatio,
+		&i.Surge,
 	)
 	return i, err
 }

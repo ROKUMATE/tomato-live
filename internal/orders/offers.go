@@ -52,5 +52,8 @@ func LogOffer(ctx context.Context, log *slog.Logger, order dbgen.Order, offer db
 	if offer.BatchedWith != nil {
 		attrs = append(attrs, "batched_with", *offer.BatchedWith)
 	}
+	if offer.Surge && offer.SurgeRatio != nil {
+		attrs = append(attrs, "surge_ratio", *offer.SurgeRatio)
+	}
 	log.InfoContext(ctx, "offer "+outcome, attrs...)
 }

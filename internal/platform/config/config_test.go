@@ -51,11 +51,11 @@ func TestLoadDispatchSettings(t *testing.T) {
 
 func TestLoadBonusFeatures(t *testing.T) {
 	c, err := Load(env(nil))
-	if err != nil || !c.RateLimit || !c.Batching || c.TrustedProxy {
+	if err != nil || !c.RateLimit || !c.Batching || !c.Surge || c.DispatchSurgeRadius != 12_000 || c.TrustedProxy {
 		t.Errorf("unexpected defaults: %+v, %v", c, err)
 	}
-	c, err = Load(env(map[string]string{"RATE_LIMIT": "false", "BATCHING": "false", "TRUSTED_PROXY": "true"}))
-	if err != nil || c.RateLimit || c.Batching || !c.TrustedProxy {
+	c, err = Load(env(map[string]string{"RATE_LIMIT": "false", "BATCHING": "false", "SURGE": "false", "TRUSTED_PROXY": "true"}))
+	if err != nil || c.RateLimit || c.Batching || c.Surge || !c.TrustedProxy {
 		t.Errorf("not turned around: %+v, %v", c, err)
 	}
 }
@@ -101,6 +101,7 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		{"negative workers", map[string]string{"DISPATCH_WORKERS": "-1"}, "DISPATCH_WORKERS must be"},
 		{"no radius", map[string]string{"DISPATCH_RADIUS_M": "0"}, "DISPATCH_RADIUS_M must be"},
 		{"radius that shrinks", map[string]string{"DISPATCH_RADIUS_M": "9000"}, "DISPATCH_MAX_RADIUS_M must not be smaller"},
+		{"surge radius that shrinks", map[string]string{"DISPATCH_SURGE_RADIUS_M": "7000"}, "DISPATCH_SURGE_RADIUS_M must not be smaller"},
 		{"daily limit", map[string]string{"LLM_DAILY_LIMIT": "-1"}, "LLM_DAILY_LIMIT must be"},
 		{"offer ttl", map[string]string{"OFFER_TTL": "0s"}, "OFFER_TTL must be"},
 		{"offline after", map[string]string{"OFFLINE_AFTER": "60"}, "OFFLINE_AFTER must be"},

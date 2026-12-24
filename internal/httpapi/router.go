@@ -16,6 +16,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/ratelimit"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 	"github.com/ROKUMATE/tomato-live/internal/support"
+	"github.com/ROKUMATE/tomato-live/internal/surge"
 	"github.com/ROKUMATE/tomato-live/internal/track"
 )
 
@@ -34,6 +35,8 @@ type Deps struct {
 	MockPayments bool
 	// Eval is nil outside EVAL_MODE, and then its route does not exist.
 	Eval *evalhooks.Service
+	// Surge is nil without SURGE. Its route then says so.
+	Surge *surge.Meter
 	// Limits is nil without RATE_LIMIT.
 	Limits *ratelimit.Limiter
 	// Ready lists the dependencies /readyz checks.
@@ -71,6 +74,7 @@ func NewRouter(d Deps) *chi.Mux {
 			d.Orders.Routes(r)
 			d.Riders.Routes(r)
 			d.Support.Routes(r)
+			r.With(auth.RequireRole(auth.Admin)).Get("/ops/surge", d.Surge.Handle)
 			if d.MockPayments {
 				r.Post("/payments/mock/pay", d.Payments.MockPay)
 			}

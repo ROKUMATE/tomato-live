@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -204,6 +205,31 @@ func (s *Store) Locate(ctx context.Context, from geo.Point, ids ...uuid.UUID) ([
 		}
 	}
 	return online, nil
+}
+
+// Online returns where every rider is who is online.
+func (s *Store) Online(ctx context.Context) (map[uuid.UUID]geo.Point, error) {
+	ctx, cancel := context.WithTimeout(ctx, bulkTimeout)
+	defer cancel()
+	names, err := s.rdb.ZRangeArgs(ctx, goredis.ZRangeArgs{
+		Key: s.seenKey(), ByScore: true, Start: "(" + strconv.FormatFloat(s.cutoff(), 'f', 0, 64), Stop: "+inf",
+	}).Result()
+	if err != nil {
+		return nil, fmt.Errorf("list online riders: %w", err)
+	}
+	out := make(map[uuid.UUID]geo.Point, len(names))
+	for batch := range slices.Chunk(names, positionBatch) {
+		places, err := s.rdb.GeoPos(ctx, s.geoKey(), batch...).Result()
+		if err != nil {
+			return nil, fmt.Errorf("locate online riders: %w", err)
+		}
+		for i, at := range places {
+			if id, err := uuid.Parse(batch[i]); err == nil && at != nil {
+				out[id] = geo.Point{Lat: at.Latitude, Lng: at.Longitude}
+			}
+		}
+	}
+	return out, nil
 }
 
 // cutoff is the last moment, in Unix milliseconds, that counts as offline.

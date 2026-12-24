@@ -24,6 +24,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
+	"github.com/ROKUMATE/tomato-live/internal/surge"
 )
 
 const (
@@ -46,6 +47,10 @@ type Config struct {
 	// Batching prefers a rider who already fetches an order from the same restaurant
 	// for somebody close to the customer.
 	Batching bool
+	// Surge says where riders are scarce. There the search goes up to SurgeRadius
+	// metres when it finds nobody closer. nil means nowhere.
+	Surge       *surge.Meter
+	SurgeRadius float64
 
 	// Lease is how long a worker has an order to itself, and how long the order
 	// waits if that worker dies. 0 means 5s.

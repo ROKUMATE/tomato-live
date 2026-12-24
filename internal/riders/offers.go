@@ -44,6 +44,10 @@ type offerResponse struct {
 	Dropoff   geo.Point `json:"dropoff"`
 	// BatchedWith is the order that the rider can fetch on the same way.
 	BatchedWith *uuid.UUID `json:"batched_with"`
+	// Surge says that riders were scarce around the restaurant when the offer was
+	// made. SurgeRatio is how many orders waited there per free slot.
+	Surge      bool     `json:"surge"`
+	SurgeRatio *float64 `json:"surge_ratio"`
 }
 
 type offersResponse struct {
@@ -64,6 +68,7 @@ func (s *Service) handleOffers(w http.ResponseWriter, r *http.Request) {
 			OfferID: o.ID, OrderID: o.OrderID, ExpiresAt: o.ExpiresAt, DistanceM: int(math.Round(o.DistanceM)),
 			Pickup:  geo.Point{Lat: o.PickupLat, Lng: o.PickupLng},
 			Dropoff: geo.Point{Lat: o.DropLat, Lng: o.DropLng}, BatchedWith: o.BatchedWith,
+			Surge: o.Surge, SurgeRatio: o.SurgeRatio,
 		}
 	}
 	respond.JSON(ctx, w, http.StatusOK, out)

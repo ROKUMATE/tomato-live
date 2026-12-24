@@ -34,7 +34,7 @@ func (q *Queries) AddNoRiderEvent(ctx context.Context, orderID uuid.UUID) (int64
 const answerOffer = `-- name: AnswerOffer :one
 UPDATE offers SET status = $1, responded_at = clock_timestamp()
 WHERE id = $2 AND rider_id = $3 AND status = 'PENDING' AND expires_at > clock_timestamp()
-RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with
+RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with, surge_ratio, surge
 `
 
 type AnswerOfferParams struct {
@@ -58,6 +58,8 @@ func (q *Queries) AnswerOffer(ctx context.Context, arg AnswerOfferParams) (Offer
 		&i.ExpiresAt,
 		&i.RespondedAt,
 		&i.BatchedWith,
+		&i.SurgeRatio,
+		&i.Surge,
 	)
 	return i, err
 }
@@ -82,18 +84,20 @@ func (q *Queries) AssignRider(ctx context.Context, arg AssignRiderParams) (int64
 }
 
 const createOffer = `-- name: CreateOffer :one
-INSERT INTO offers (order_id, rider_id, distance_m, batched_with, expires_at)
-VALUES ($1, $2, $3,
+INSERT INTO offers (order_id, rider_id, distance_m, surge_ratio, surge, batched_with, expires_at)
+VALUES ($1, $2, $3, $4, $5,
         (SELECT mate.id FROM orders mate
-         WHERE mate.id = $4::uuid AND mate.rider_id = $2 AND mate.status = 'READY'),
-        clock_timestamp() + make_interval(secs => $5::float8))
-RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with
+         WHERE mate.id = $6::uuid AND mate.rider_id = $2 AND mate.status = 'READY'),
+        clock_timestamp() + make_interval(secs => $7::float8))
+RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with, surge_ratio, surge
 `
 
 type CreateOfferParams struct {
 	OrderID     uuid.UUID
 	RiderID     uuid.UUID
 	DistanceM   float64
+	SurgeRatio  *float64
+	Surge       bool
 	BatchedWith *uuid.UUID
 	TtlSeconds  float64
 }
@@ -105,6 +109,8 @@ func (q *Queries) CreateOffer(ctx context.Context, arg CreateOfferParams) (Offer
 		arg.OrderID,
 		arg.RiderID,
 		arg.DistanceM,
+		arg.SurgeRatio,
+		arg.Surge,
 		arg.BatchedWith,
 		arg.TtlSeconds,
 	)
@@ -119,6 +125,8 @@ func (q *Queries) CreateOffer(ctx context.Context, arg CreateOfferParams) (Offer
 		&i.ExpiresAt,
 		&i.RespondedAt,
 		&i.BatchedWith,
+		&i.SurgeRatio,
+		&i.Surge,
 	)
 	return i, err
 }
@@ -135,7 +143,7 @@ func (q *Queries) DeleteJob(ctx context.Context, orderID uuid.UUID) error {
 const expireOffer = `-- name: ExpireOffer :one
 UPDATE offers SET status = 'EXPIRED'
 WHERE order_id = $1 AND status = 'PENDING' AND expires_at <= clock_timestamp()
-RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with
+RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with, surge_ratio, surge
 `
 
 func (q *Queries) ExpireOffer(ctx context.Context, orderID uuid.UUID) (Offer, error) {
@@ -151,6 +159,8 @@ func (q *Queries) ExpireOffer(ctx context.Context, orderID uuid.UUID) (Offer, er
 		&i.ExpiresAt,
 		&i.RespondedAt,
 		&i.BatchedWith,
+		&i.SurgeRatio,
+		&i.Surge,
 	)
 	return i, err
 }
@@ -216,7 +226,7 @@ func (q *Queries) FreeRiders(ctx context.Context, arg FreeRidersParams) ([]FreeR
 }
 
 const getRiderOffer = `-- name: GetRiderOffer :one
-SELECT id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with FROM offers WHERE id = $1 AND rider_id = $2
+SELECT id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with, surge_ratio, surge FROM offers WHERE id = $1 AND rider_id = $2
 `
 
 type GetRiderOfferParams struct {
@@ -237,6 +247,8 @@ func (q *Queries) GetRiderOffer(ctx context.Context, arg GetRiderOfferParams) (O
 		&i.ExpiresAt,
 		&i.RespondedAt,
 		&i.BatchedWith,
+		&i.SurgeRatio,
+		&i.Surge,
 	)
 	return i, err
 }
@@ -325,7 +337,8 @@ func (q *Queries) ListMates(ctx context.Context, orderID uuid.UUID) ([]ListMates
 }
 
 const listRiderOffers = `-- name: ListRiderOffers :many
-SELECT f.id, f.order_id, f.expires_at, f.distance_m, f.batched_with, o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
+SELECT f.id, f.order_id, f.expires_at, f.distance_m, f.batched_with, f.surge, f.surge_ratio,
+       o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
 FROM offers f
 JOIN orders o ON o.id = f.order_id
 WHERE f.rider_id = $1 AND f.status = 'PENDING' AND f.expires_at > clock_timestamp()
@@ -338,6 +351,8 @@ type ListRiderOffersRow struct {
 	ExpiresAt   time.Time
 	DistanceM   float64
 	BatchedWith *uuid.UUID
+	Surge       bool
+	SurgeRatio  *float64
 	PickupLat   float64
 	PickupLng   float64
 	DropLat     float64
@@ -359,6 +374,8 @@ func (q *Queries) ListRiderOffers(ctx context.Context, riderID uuid.UUID) ([]Lis
 			&i.ExpiresAt,
 			&i.DistanceM,
 			&i.BatchedWith,
+			&i.Surge,
+			&i.SurgeRatio,
 			&i.PickupLat,
 			&i.PickupLng,
 			&i.DropLat,

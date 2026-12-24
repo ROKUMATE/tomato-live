@@ -91,8 +91,8 @@ WHERE o.id = @order_id;
 -- CreateOffer looks at the other order of a pair once more, without locking it: the
 -- rider may have picked it up since the search.
 -- name: CreateOffer :one
-INSERT INTO offers (order_id, rider_id, distance_m, batched_with, expires_at)
-VALUES (@order_id, @rider_id, @distance_m,
+INSERT INTO offers (order_id, rider_id, distance_m, surge_ratio, surge, batched_with, expires_at)
+VALUES (@order_id, @rider_id, @distance_m, @surge_ratio, @surge,
         (SELECT mate.id FROM orders mate
          WHERE mate.id = sqlc.narg('batched_with')::uuid AND mate.rider_id = @rider_id AND mate.status = 'READY'),
         clock_timestamp() + make_interval(secs => @ttl_seconds::float8))
@@ -109,7 +109,8 @@ WHERE NOT EXISTS (
       AND e.at > COALESCE((SELECT max(f.created_at) FROM offers f WHERE f.order_id = @order_id), '-infinity'));
 
 -- name: ListRiderOffers :many
-SELECT f.id, f.order_id, f.expires_at, f.distance_m, f.batched_with, o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
+SELECT f.id, f.order_id, f.expires_at, f.distance_m, f.batched_with, f.surge, f.surge_ratio,
+       o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
 FROM offers f
 JOIN orders o ON o.id = f.order_id
 WHERE f.rider_id = @rider_id AND f.status = 'PENDING' AND f.expires_at > clock_timestamp()

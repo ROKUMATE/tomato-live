@@ -664,6 +664,49 @@ paths:
         '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
+  /api/ops/surge:
+    get:
+      tags: [riders]
+      operationId: getSurge
+      summary: Where riders are scarce
+      description: |
+        Admins only. Measured every 2 seconds. The map is cut into cells of about 1 km, and each one is
+        counted together with the 8 around it. A cell surges with at least 5 waiting orders and more than
+        1.5 of them per free slot. There, riders up to 12 km away are asked when nobody closer is free, and
+        one rider may get two orders whose customers are up to 3 km apart.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Every cell with an order or a rider, the highest ratio first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, measured_at, cells]
+                properties:
+                  enabled: {type: boolean, description: False when the server runs with `SURGE=false`}
+                  measured_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                    description: Null when there is no measurement of the last 10 seconds
+                  cells:
+                    type: array
+                    items:
+                      type: object
+                      required: [lat, lng, demand, supply, ratio, surging]
+                      properties:
+                        lat: {type: number, description: The centre of the cell}
+                        lng: {type: number}
+                        demand: {type: integer, description: Orders that have been READY for less than 10 minutes and have no rider}
+                        supply: {type: integer, description: Orders that the riders who are online could still take}
+                        ratio: {type: number, description: '`demand / supply`, or `demand` when there is no supply'}
+                        surging: {type: boolean}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+
   /api/eval/actors:
     post:
       tags: [eval]
@@ -1137,7 +1180,7 @@ components:
 
     Offer:
       type: object
-      required: [offer_id, order_id, expires_at, distance_m, pickup, dropoff, batched_with]
+      required: [offer_id, order_id, expires_at, distance_m, pickup, dropoff, batched_with, surge, surge_ratio]
       properties:
         offer_id: {type: string, format: uuid}
         order_id: {type: string, format: uuid}
@@ -1152,6 +1195,11 @@ components:
           description: |
             An order that you have accepted and not picked up yet, from the same restaurant and for a
             customer close to this one
+        surge: {type: boolean, description: Riders were scarce around the restaurant when the offer was made}
+        surge_ratio:
+          type: number
+          nullable: true
+          description: Waiting orders per free slot at that moment. Null when it was not measured
 
     WebhookResult:
       type: object

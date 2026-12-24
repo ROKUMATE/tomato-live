@@ -110,7 +110,7 @@ func (q *Queries) ListEventsOfOrders(ctx context.Context, orderIds []uuid.UUID) 
 }
 
 const listOffersOfOrders = `-- name: ListOffersOfOrders :many
-SELECT id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with FROM offers WHERE order_id = ANY ($1::uuid[]) ORDER BY order_id, created_at, id
+SELECT id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with, surge_ratio, surge FROM offers WHERE order_id = ANY ($1::uuid[]) ORDER BY order_id, created_at, id
 `
 
 func (q *Queries) ListOffersOfOrders(ctx context.Context, orderIds []uuid.UUID) ([]Offer, error) {
@@ -132,6 +132,8 @@ func (q *Queries) ListOffersOfOrders(ctx context.Context, orderIds []uuid.UUID) 
 			&i.ExpiresAt,
 			&i.RespondedAt,
 			&i.BatchedWith,
+			&i.SurgeRatio,
+			&i.Surge,
 		); err != nil {
 			return nil, err
 		}

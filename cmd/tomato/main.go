@@ -29,6 +29,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/ratelimit"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 	"github.com/ROKUMATE/tomato-live/internal/support"
+	"github.com/ROKUMATE/tomato-live/internal/surge"
 	"github.com/ROKUMATE/tomato-live/internal/track"
 )
 
@@ -92,9 +93,15 @@ func serve(ctx context.Context) error {
 
 	locations := riders.NewStore(rdb, "", clock.System, cfg.OfflineAfter)
 	background.Go(func() { locations.RunSweeper(ctx) })
+	var meter *surge.Meter // nil never sees a surge
+	if cfg.Surge {
+		meter = surge.New(pool, locations, clock.System, 0)
+		background.Go(func() { meter.Run(ctx) })
+	}
 	dispatcher := dispatch.New(pool, locations, dispatch.Config{
 		Workers: cfg.DispatchWorkers, OfferTTL: cfg.OfferTTL,
 		Radius: cfg.DispatchRadius, MaxRadius: cfg.DispatchMaxRadius, Batching: cfg.Batching,
+		Surge: meter, SurgeRadius: cfg.DispatchSurgeRadius,
 	})
 	background.Go(func() { dispatcher.Run(ctx) })
 	hub := track.NewHub(pool, locations, clock.System)
@@ -119,6 +126,7 @@ func serve(ctx context.Context) error {
 		}, clock.System),
 		Riders: riders.NewService(pool, locations, dispatcher.Nudge),
 		Track:  hub,
+		Surge:  meter,
 		Support: support.NewService(pool, rdb, support.Config{
 			APIKey: cfg.AnthropicAPIKey, Model: cfg.LLMModel, DailyLimit: cfg.LLMDailyLimit,
 			OfflineAfter: cfg.OfflineAfter, Live: hub.LiveMany,
