@@ -7,7 +7,10 @@ import (
 	"math/rand/v2"
 )
 
-const metresPerDegree = 111_320
+const (
+	metresPerDegree = 111_320
+	earthRadius     = 6_371_000.0 // metres
+)
 
 // Point is a position in degrees.
 type Point struct {
@@ -53,6 +56,14 @@ func degrees(field string, limit float64, problems map[string]string, names ...*
 	}
 	problems[field] = fmt.Sprintf("must be between -%g and %g", limit, limit)
 	return 0
+}
+
+// DistanceTo returns the metres between p and q in a straight line (haversine).
+func (p Point) DistanceTo(q Point) float64 {
+	const rad = math.Pi / 180
+	dLat, dLng := math.Sin((q.Lat-p.Lat)*rad/2), math.Sin((q.Lng-p.Lng)*rad/2)
+	h := dLat*dLat + math.Cos(p.Lat*rad)*math.Cos(q.Lat*rad)*dLng*dLng
+	return 2 * earthRadius * math.Asin(math.Sqrt(min(h, 1)))
 }
 
 // RandomWithin returns a random point at most radius metres from p, spread
