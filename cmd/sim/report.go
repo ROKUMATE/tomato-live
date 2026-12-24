@@ -27,13 +27,17 @@ func (s *sim) report(w io.Writer) bool {
 	line("\nSIMULATION %s against %s", s.run, s.api.base)
 	line("  %d riders with capacity %d, %d restaurants, %d orders over %v, %g m/s, seed %d",
 		s.riders, s.capacity, s.kitchens, s.orders, s.duration, s.speed, s.seed)
-	line("  took %v", s.now().Round(time.Second))
+	clusters := ""
+	if s.clusters {
+		clusters = fmt.Sprintf(", orders in bursts of %d from %d restaurants", burstSize, min(burstKitchens, s.kitchens))
+	}
+	line("  took %v%s", s.now().Round(time.Second), clusters)
 
 	c := h.count()
 	waiting := 0
 	var firstOffer, free, waited, accepted, delivered []time.Duration
 	seen, won := map[string]moment{}, map[string]moment{}
-	var expired, open, late, wins int
+	var expired, open, late, wins, batched, surge int
 	for _, f := range h.offers {
 		if first, ok := seen[f.order]; !ok || f.seen < first {
 			seen[f.order] = f.seen
@@ -42,6 +46,9 @@ func (s *sim) report(w io.Writer) bool {
 		case f.accepted > 0:
 			wins++
 			won[f.order] = f.accepted
+			if f.batchedWith != "" {
+				batched++
+			}
 		case f.gone > 0:
 			expired++
 		default:
@@ -49,6 +56,9 @@ func (s *sim) report(w io.Writer) bool {
 		}
 		if f.late {
 			late++
+		}
+		if f.surge {
+			surge++
 		}
 	}
 	for _, o := range h.ours() {
@@ -74,6 +84,7 @@ func (s *sim) report(w io.Writer) bool {
 	line("\nORDERS   %d created, %d delivered, %d not delivered, of which %d still wait for a rider",
 		c.created, c.delivered, c.created-c.delivered, waiting)
 	line("OFFERS   %d seen by riders: %d accepted, %d expired, %d still open. %d were to be accepted too late", len(h.offers), wins, expired, open, late)
+	line("BONUS    %d orders were batched with another one. %d offers were made in a surge", batched, surge)
 	line("REPEATS  sent twice at once: %d creates, %d webhooks, %d accepts", s.repeats.creates, s.repeats.webhooks, s.repeats.accepts)
 
 	row := func(name string, took []time.Duration) {

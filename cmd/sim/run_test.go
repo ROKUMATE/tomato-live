@@ -1,9 +1,12 @@
 package main
 
 import (
+	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -87,5 +90,45 @@ func TestServerErrorsAreNamed(t *testing.T) {
 		if !strings.Contains(report.String(), want) {
 			t.Errorf("the report does not say %q:\n%s", want, &report)
 		}
+	}
+}
+
+func TestClusters(t *testing.T) {
+	t.Parallel()
+	plan := func(seed uint64) (out []string) {
+		s := &sim{options: options{seed: seed, clusters: true, orders: 60, duration: time.Minute, near: point{12.97, 77.59}}}
+		for _, id := range []string{"r1", "r2", "r3", "r4", "r5"} {
+			s.restaurants = append(s.restaurants, account{ID: id})
+		}
+		used := map[string]bool{}
+		var first point
+		for i := range s.orders {
+			dice := s.dice(uint64(i))
+			due := s.due(i, dice)
+			kitchen, drop := s.trip(i, dice)
+			used[kitchen.ID] = true
+			if from := time.Duration(i/burstSize) * burstSize * time.Second; due < from || due > from+burstLasts {
+				t.Errorf("order %d is placed after %v, but its burst begins after %v", i, due, from)
+			}
+			if i%burstSize == 0 {
+				first = drop
+			} else if d := math.Hypot(first.to(drop)); d > 2*burstRadius {
+				t.Errorf("customer %d lives %.0f m from the first one of the burst", i, d)
+			}
+			if d := math.Hypot(s.near.to(drop)); d > dropRadius {
+				t.Errorf("customer %d lives %.0f m from the centre", i, d)
+			}
+			out = append(out, fmt.Sprint(due, kitchen.ID, drop))
+		}
+		if len(used) != burstKitchens {
+			t.Errorf("the orders come from %d restaurants, want %d", len(used), burstKitchens)
+		}
+		return out
+	}
+	if !slices.Equal(plan(7), plan(7)) {
+		t.Error("the same seed gave other orders")
+	}
+	if slices.Equal(plan(7), plan(8)) {
+		t.Error("another seed gave the same orders")
 	}
 }

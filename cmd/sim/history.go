@@ -46,6 +46,8 @@ type offer struct {
 	gone             moment // it was missing from the answer to a poll
 	accepted         moment // an accept was answered with a 200
 	late             bool   // accepted on purpose after its 30 seconds
+	batchedWith      string // the other order that they can fetch on the same way, or ""
+	surge            bool   // made while riders were scarce
 }
 
 func newHistory() *history {

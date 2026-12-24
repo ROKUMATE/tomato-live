@@ -27,6 +27,14 @@ func check(h *history) []violation {
 			})
 		}
 	}
+	for _, f := range h.offers {
+		if f.batchedWith != "" && !slices.ContainsFunc(winners[f.batchedWith], func(w *offer) bool { return w.rider == f.rider && w.accepted <= f.seen }) {
+			out = append(out, violation{
+				rule: "wrong_batch", orders: []string{f.order, f.batchedWith}, riders: []string{f.rider},
+				detail: fmt.Sprintf("offer %s goes with an order that this rider has not accepted", f.id),
+			})
+		}
+	}
 	for _, id := range sortedKeys(winners) { // orders that another run left behind too
 		if wins := winners[id]; len(wins) > 1 {
 			v := violation{

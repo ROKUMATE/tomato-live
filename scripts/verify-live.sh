@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks a deployment from outside, the way the judges will. Takes about 12 minutes.
+# Checks a deployment from outside, the way the judges will. Takes about 13 minutes.
 #
 #   scripts/verify-live.sh https://api.example.com
 #
@@ -47,10 +47,11 @@ near="$((RANDOM % 100 - 50)).$((RANDOM % 9000 + 1000)),$((RANDOM % 340 - 170)).$
 
 check "contract tests" go test -tags contract -count=1 -timeout 20m -v ./test/contract/
 check "simulator: 100 riders, 300 orders in 2 minutes" go run ./cmd/sim --riders 100 --orders 300 --duration 2m --near "$near"
+for demo in ratelimit batching surge; do check "demo: $demo" "scripts/demo-$demo.sh" "$BASE_URL"; done
 check "track events arrive one at a time" live events_arrive_one_at_a_time
 check "300 open streams for a minute" live many_open_streams
 for port in 5432 6379 8080; do check "port $port is closed" live "port_${port}_is_closed"; done
 
 echo
-if [ "$failed" != 0 ]; then echo "$failed of 7 checks FAILED"; exit 1; fi
-echo "All 7 checks passed"
+if [ "$failed" != 0 ]; then echo "$failed of 10 checks FAILED"; exit 1; fi
+echo "All 10 checks passed"

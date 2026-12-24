@@ -70,6 +70,7 @@ jobs:
           curl -fsS http://localhost:8080/docs | grep -q swagger-ui
       - run: make sim ARGS="--riders 20 --orders 60 --duration 20s --speed 200 --wait 3m"
       - run: make contract
+      - run: for demo in ratelimit batching surge; do scripts/demo-$demo.sh http://localhost:8080; done
       - if: failure()
         run: docker compose logs
 
