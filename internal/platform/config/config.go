@@ -56,6 +56,14 @@ type Config struct {
 	// within DispatchMaxRadius when nobody there is free.
 	DispatchRadius    float64
 	DispatchMaxRadius float64
+
+	// AnthropicAPIKey lets a language model word the support answers. Without it they
+	// come from templates.
+	AnthropicAPIKey string
+	LLMModel        string
+	// LLMDailyLimit is how many requests may go to the model per day (UTC), over all
+	// copies of the app. 0 turns the model off.
+	LLMDailyLimit int
 }
 
 // Load reads the settings for `tomato serve`. Pass os.Getenv.
@@ -80,6 +88,10 @@ func Load(getenv func(string) string) (Config, error) {
 		DispatchWorkers:   r.integer("DISPATCH_WORKERS", 8, 0, 200),
 		DispatchRadius:    float64(r.integer("DISPATCH_RADIUS_M", 5000, 1, maxRadius)),
 		DispatchMaxRadius: float64(r.integer("DISPATCH_MAX_RADIUS_M", 8000, 1, maxRadius)),
+
+		AnthropicAPIKey: r.get("ANTHROPIC_API_KEY"),
+		LLMModel:        r.optional("LLM_MODEL", "claude-haiku-5-5"),
+		LLMDailyLimit:   r.integer("LLM_DAILY_LIMIT", 500, 0, 1_000_000),
 	}
 	if c.DispatchMaxRadius < c.DispatchRadius {
 		r.problem("DISPATCH_MAX_RADIUS_M must not be smaller than DISPATCH_RADIUS_M")

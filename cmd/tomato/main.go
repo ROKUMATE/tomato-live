@@ -27,6 +27,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg"
 	"github.com/ROKUMATE/tomato-live/internal/platform/redis"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
+	"github.com/ROKUMATE/tomato-live/internal/support"
 	"github.com/ROKUMATE/tomato-live/internal/track"
 )
 
@@ -111,8 +112,12 @@ func serve(ctx context.Context) error {
 			WebhookURL: localURL(ln) + "/api/payments/webhook",
 			Changed:    locations.OrderChanged,
 		}, clock.System),
-		Riders:       riders.NewService(pool, locations, dispatcher.Nudge),
-		Track:        hub,
+		Riders: riders.NewService(pool, locations, dispatcher.Nudge),
+		Track:  hub,
+		Support: support.NewService(pool, rdb, support.Config{
+			APIKey: cfg.AnthropicAPIKey, Model: cfg.LLMModel, DailyLimit: cfg.LLMDailyLimit,
+			OfflineAfter: cfg.OfflineAfter, Live: hub.LiveMany,
+		}, clock.System),
 		MockPayments: cfg.MockPayments,
 		Ready: []httpapi.Dependency{
 			{Name: "postgres", Ping: pool.Ping},
@@ -124,6 +129,11 @@ func serve(ctx context.Context) error {
 	}
 	if cfg.MockPayments {
 		slog.Warn("MOCK_PAYMENTS is on: customers can pay for their orders without money")
+	}
+	if cfg.AnthropicAPIKey == "" || cfg.LLMDailyLimit == 0 {
+		slog.Info("support answers come from templates: ANTHROPIC_API_KEY is empty, or LLM_DAILY_LIMIT is 0")
+	} else {
+		slog.Info("support asks a language model", "model", cfg.LLMModel, "daily_limit", cfg.LLMDailyLimit)
 	}
 	if cfg.EvalMode {
 		slog.Warn("EVAL_MODE is on: anyone can create accounts at /api/eval/actors, and clients set prices")

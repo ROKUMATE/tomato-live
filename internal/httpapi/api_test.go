@@ -29,6 +29,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/platform/clock"
 	"github.com/ROKUMATE/tomato-live/internal/platform/redis"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
+	"github.com/ROKUMATE/tomato-live/internal/support"
 	"github.com/ROKUMATE/tomato-live/internal/testkit"
 	"github.com/ROKUMATE/tomato-live/internal/track"
 )
@@ -60,6 +61,7 @@ type options struct {
 	manualAccept bool                       // a payment does not accept the order
 	offerTTL     time.Duration              // 30s when 0
 	redisVia     func(server string) string // returns the address to use instead
+	support      support.Config             // templates only when empty
 }
 
 func newAPI(t *testing.T) *api {
@@ -91,6 +93,7 @@ func newAPIWith(t *testing.T, o options) *api {
 	}))
 	t.Cleanup(a.server.Close)
 
+	o.support.KeyPrefix, o.support.OfflineAfter, o.support.Live = testkit.RedisPrefix(), time.Minute, hub.LiveMany
 	deps := httpapi.Deps{
 		Auth: accounts,
 		Orders: orders.NewService(pool, orders.Config{
@@ -104,6 +107,7 @@ func newAPIWith(t *testing.T, o options) *api {
 		}, clock.System),
 		Riders:       riders.NewService(pool, store, dispatcher.Nudge),
 		Track:        hub,
+		Support:      support.NewService(pool, rdb, o.support, clock.System),
 		MockPayments: !o.mockPayOff,
 		Ready: []httpapi.Dependency{
 			{Name: "postgres", Ping: pool.Ping},
