@@ -17,6 +17,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ROKUMATE/tomato-live/internal/auth"
 	"github.com/ROKUMATE/tomato-live/internal/dispatch"
@@ -44,6 +45,7 @@ type api struct {
 	router *chi.Mux
 	server *httptest.Server
 	pool   *pgxpool.Pool
+	rdb    *goredis.Client
 	store  *riders.Store
 	hub    *track.Hub // gets nothing from Redis until a test calls Run
 	// dispatcher does nothing until a test calls RunOnce or Run.
@@ -83,7 +85,7 @@ func newAPIWith(t *testing.T, o options) *api {
 		Workers: 8, OfferTTL: cmp.Or(o.offerTTL, 30*time.Second), Radius: 5000, MaxRadius: 8000,
 	})
 	hub := track.NewHub(pool, store, clock.System)
-	a := &api{pool: pool, store: store, hub: hub, dispatcher: dispatcher, auth: accounts, tokens: tokens}
+	a := &api{pool: pool, rdb: rdb, store: store, hub: hub, dispatcher: dispatcher, auth: accounts, tokens: tokens}
 	a.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.router.ServeHTTP(w, r)
 	}))

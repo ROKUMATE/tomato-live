@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
@@ -83,27 +84,41 @@ func TestPingNeverTouchesPostgres(t *testing.T) {
 
 // redisProxy stands between the app and Redis, and can cut it off.
 type redisProxy struct {
-	ln   net.Listener
-	hang atomic.Bool
-	mu   sync.Mutex
-	open []net.Conn
+	server, addr string
+	hang         atomic.Bool
+	mu           sync.Mutex
+	ln           net.Listener
+	open         []net.Conn
 }
 
 func newRedisProxy(t *testing.T, server string) *redisProxy {
-	p := &redisProxy{ln: newListener(t)}
+	t.Helper()
+	ln := newListener(t)
+	p := &redisProxy{server: server, addr: ln.Addr().String()}
 	t.Cleanup(p.down)
+	p.serve(ln)
+	return p
+}
+
+func (p *redisProxy) serve(ln net.Listener) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.ln = ln
 	go func() {
 		for {
-			from, err := p.ln.Accept()
+			from, err := ln.Accept()
 			if err != nil {
 				return
 			}
-			to, err := (&net.Dialer{}).DialContext(t.Context(), "tcp", server)
+			to, err := (&net.Dialer{}).DialContext(context.Background(), "tcp", p.server)
 			if err != nil {
 				_ = from.Close()
 				return
 			}
 			p.mu.Lock()
+			if p.ln != ln { // cut off in the meantime
+				_, _ = from.Close(), to.Close()
+			}
 			p.open = append(p.open, from, to)
 			p.mu.Unlock()
 			for _, pair := range [][2]net.Conn{{from, to}, {to, from}} {
@@ -118,7 +133,6 @@ func newRedisProxy(t *testing.T, server string) *redisProxy {
 			}
 		}
 	}()
-	return p
 }
 
 type writer func([]byte) (int, error)
@@ -126,12 +140,25 @@ type writer func([]byte) (int, error)
 func (w writer) Write(b []byte) (int, error) { return w(b) }
 
 func (p *redisProxy) down() {
-	_ = p.ln.Close()
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	if p.ln != nil {
+		_ = p.ln.Close()
+	}
 	for _, c := range p.open {
 		_ = c.Close()
 	}
+	p.ln, p.open = nil, nil
+}
+
+// up lets the app reach Redis again, at the same address.
+func (p *redisProxy) up(t *testing.T) {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", p.addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p.serve(ln)
 }
 
 func TestPingWithoutRedisIs503(t *testing.T) {
@@ -145,7 +172,7 @@ func TestPingWithoutRedisIs503(t *testing.T) {
 			var proxy *redisProxy
 			a := newAPIWith(t, options{redisVia: func(server string) string {
 				proxy = newRedisProxy(t, server)
-				return proxy.ln.Addr().String()
+				return proxy.addr
 			}})
 			rider := actor{ID: uuid.New()}
 			rider.Token = a.token(t, rider.ID, auth.Rider)
