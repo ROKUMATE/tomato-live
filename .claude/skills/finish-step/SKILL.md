@@ -16,7 +16,7 @@ Review effort: `$ARGUMENTS`, or `xhigh` if that is empty. Do these in order.
    - `make test`
    - `make race`, if `test/race` has tests
    - `make lint`
-   - `make dev`, so the server runs the new code, then `make contract FINISHED_ONLY=1` against its port
+   - `make dev`, so the server runs the new code, then `make contract` against its port
 6. If something fails, fix the cause and start step 5 again. After 3 failed rounds, stop and report what is still broken.
 7. **Commit and push** the branch. Never merge.
 8. **Wait for CI** on that exact commit. If it is red, fix it and go back to step 5.

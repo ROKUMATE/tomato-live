@@ -50,30 +50,11 @@ func TestBrief(t *testing.T) {
 	t.Run("M4_dispatch", dispatching)
 	t.Run("M5_live_tracking", liveTracking)
 	t.Run("M6_payments", payments)
-	t.Run("M7_ai_support", pending("POST /api/support/ask"))
+	t.Run("M7_ai_support", aiSupport)
 	t.Run("Docs", docs)
 	t.Run("Hook_eval_actors", evalActors)
 	t.Run("Hook_rider_offers", riderOffers)
 	t.Run("G2_simulator", simulator)
-}
-
-// pending fails, always. A requirement passes only when its entry in TestBrief
-// is replaced by a test of its behaviour; a route that exists is not enough.
-// With FINISHED_ONLY=1, which CI uses, it is skipped instead.
-func pending(routes ...string) func(*testing.T) {
-	return func(t *testing.T) {
-		if os.Getenv("FINISHED_ONLY") == "1" {
-			t.Skip("not finished yet")
-		}
-		for _, route := range routes {
-			method, path, _ := strings.Cut(route, " ")
-			if res := call(t, method, path, "", nil); res.status == http.StatusNotFound {
-				t.Errorf("not implemented: %s", route)
-			} else {
-				t.Errorf("no behaviour test yet: %s exists (%d)", route, res.status)
-			}
-		}
-	}
 }
 
 func authAndRoles(t *testing.T) {
