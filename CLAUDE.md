@@ -17,7 +17,7 @@ Backend for a food-delivery dispatcher, in Go. One binary; Postgres holds the tr
 | `make race` | Dispatch race tests, `-race -count=20` |
 | `make lint` | golangci-lint, plus the `now()` ban in `db/` |
 | `make contract` | Black-box tests in `test/contract` against `BASE_URL` (default `http://localhost:8080`). `FINISHED_ONLY=1` skips what is still `pending(...)`, as CI does |
-| `make sim` | Simulator against `BASE_URL`, flags in `ARGS="--riders 100 --orders 300"`. Exits 1 on a double assignment, an overloaded rider, a lost order or a 5xx |
+| `make sim` | Simulator against `BASE_URL`, flags in `ARGS="--riders 100 --orders 300"`. Exits 1 on a double assignment, an overloaded rider, a lost order, a follower who misses something, or a 5xx |
 | `make build` | `bin/tomato` and `bin/sim` |
 
 Also: `make generate` (sqlc), `make down`, `make logs`.
