@@ -70,7 +70,7 @@ func (q *Queries) CreateRider(ctx context.Context, arg CreateRiderParams) error 
 const createUser = `-- name: CreateUser :one
 INSERT INTO users (role, name, email, password_hash)
 VALUES ($1, $2, $3, $4)
-RETURNING id, role, name, email, password_hash, created_at
+RETURNING id, role, name, email, password_hash, created_at, eval_batch
 `
 
 type CreateUserParams struct {
@@ -95,6 +95,7 @@ func (q *Queries) CreateUser(ctx context.Context, arg CreateUserParams) (User, e
 		&i.Email,
 		&i.PasswordHash,
 		&i.CreatedAt,
+		&i.EvalBatch,
 	)
 	return i, err
 }
@@ -128,7 +129,7 @@ func (q *Queries) GetRestaurant(ctx context.Context, id uuid.UUID) (Restaurant, 
 }
 
 const getUserByEmail = `-- name: GetUserByEmail :one
-SELECT id, role, name, email, password_hash, created_at FROM users WHERE email = $1
+SELECT id, role, name, email, password_hash, created_at, eval_batch FROM users WHERE email = $1
 `
 
 func (q *Queries) GetUserByEmail(ctx context.Context, email *string) (User, error) {
@@ -141,6 +142,7 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email *string) (User, erro
 		&i.Email,
 		&i.PasswordHash,
 		&i.CreatedAt,
+		&i.EvalBatch,
 	)
 	return i, err
 }
@@ -205,7 +207,7 @@ VALUES ('admin', $1, $2, $3)
 ON CONFLICT (email) DO UPDATE
     SET name = EXCLUDED.name, password_hash = EXCLUDED.password_hash
     WHERE users.role = 'admin'
-RETURNING id, role, name, email, password_hash, created_at
+RETURNING id, role, name, email, password_hash, created_at, eval_batch
 `
 
 type UpsertAdminParams struct {
@@ -225,6 +227,7 @@ func (q *Queries) UpsertAdmin(ctx context.Context, arg UpsertAdminParams) (User,
 		&i.Email,
 		&i.PasswordHash,
 		&i.CreatedAt,
+		&i.EvalBatch,
 	)
 	return i, err
 }

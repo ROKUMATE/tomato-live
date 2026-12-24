@@ -106,6 +106,32 @@ func TestEvalActorsShape(t *testing.T) {
 	}
 }
 
+// Dispatch keeps test runs apart by the batch, so every call needs its own, and a
+// real account must have none.
+func TestEveryCallIsABatch(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t)
+	first, second := a.city(t, 2, 2, 2), a.city(t, 1, 1, 1)
+	decodeSession(t, a.do(t, "POST", "/api/auth/register", registerCustomer, ""), http.StatusCreated)
+	batchOf := func(c city) uuid.UUID {
+		t.Helper()
+		var ids []uuid.UUID
+		for _, x := range slices.Concat(c.Riders, c.Restaurants, c.Customers) {
+			ids = append(ids, x.ID)
+		}
+		if n := scan[int](t, a, `SELECT count(DISTINCT eval_batch) FROM users WHERE id = ANY ($1)`, ids); n != 1 {
+			t.Fatalf("one call made %d batches", n)
+		}
+		return scan[uuid.UUID](t, a, `SELECT DISTINCT eval_batch FROM users WHERE id = ANY ($1)`, ids)
+	}
+	if batchOf(first) == batchOf(second) {
+		t.Error("two calls share a batch")
+	}
+	if n := scan[int](t, a, `SELECT count(*) FROM users WHERE eval_batch IS NULL`); n != 1 {
+		t.Errorf("%d accounts have no batch, want only the registered one", n)
+	}
+}
+
 func TestEvalActorsLimits(t *testing.T) {
 	t.Parallel()
 	a := newAPI(t)

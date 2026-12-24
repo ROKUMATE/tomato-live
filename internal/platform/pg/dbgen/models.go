@@ -21,6 +21,7 @@ type DispatchJob struct {
 	OrderID uuid.UUID
 	RunAt   time.Time
 	ReadyAt time.Time
+	Waiting bool
 }
 
 type Offer struct {
@@ -98,4 +99,5 @@ type User struct {
 	Email        *string
 	PasswordHash *string
 	CreatedAt    time.Time
+	EvalBatch    *uuid.UUID
 }

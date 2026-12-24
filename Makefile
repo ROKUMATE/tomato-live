@@ -51,8 +51,8 @@ lint: $(GOLANGCI_LINT) ## golangci-lint, and no now() in SQL
 contract: ## Black-box tests against BASE_URL (FINISHED_ONLY=1 skips unbuilt requirements)
 	BASE_URL=$(BASE_URL) FINISHED_ONLY=$(FINISHED_ONLY) go test -tags contract -count=1 -v ./test/contract/...
 
-sim: ## Simulator against BASE_URL
-	BASE_URL=$(BASE_URL) go run ./cmd/sim
+sim: ## Simulator against BASE_URL (ARGS="--riders 100 --orders 300", see ARGS=-h)
+	BASE_URL=$(BASE_URL) go run ./cmd/sim $(ARGS)
 
 build: ## bin/tomato and bin/sim
 	CGO_ENABLED=0 go build -trimpath -o $(BIN)/ ./cmd/tomato ./cmd/sim

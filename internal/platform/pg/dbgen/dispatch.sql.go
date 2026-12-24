@@ -144,31 +144,47 @@ func (q *Queries) ExpireOffer(ctx context.Context, orderID uuid.UUID) (Offer, er
 }
 
 const freeRiders = `-- name: FreeRiders :many
-SELECT r.id, EXISTS (SELECT 1 FROM offers f WHERE f.order_id = $1 AND f.rider_id = r.id) AS refused
-FROM riders r
-WHERE r.id = ANY ($2::uuid[])
+SELECT r.id,
+       EXISTS (SELECT 1 FROM offers f WHERE f.order_id = o.id AND f.rider_id = r.id) AS refused,
+       COALESCE(rider.eval_batch <> restaurant.eval_batch, false)::bool AS stranger
+FROM orders o
+JOIN users restaurant ON restaurant.id = o.restaurant_id
+JOIN riders r ON r.id = ANY ($1::uuid[])
+JOIN users rider ON rider.id = r.id
+WHERE o.id = $2
   AND r.load < r.capacity
+  AND (COALESCE(rider.eval_batch = restaurant.eval_batch, true)
+       OR o.ready_at > clock_timestamp() - interval '60 seconds'
+       OR NOT EXISTS (
+           SELECT 1 FROM users mate
+           WHERE mate.eval_batch = restaurant.eval_batch AND mate.role = 'rider'))
   AND NOT EXISTS (
       SELECT 1 FROM offers f
-      WHERE f.order_id = $1 AND f.rider_id = r.id
+      WHERE f.order_id = o.id AND f.rider_id = r.id
         AND COALESCE(f.responded_at, f.expires_at) > clock_timestamp() - make_interval(secs => $3::float8))
 `
 
 type FreeRidersParams struct {
-	OrderID        uuid.UUID
 	RiderIds       []uuid.UUID
+	OrderID        uuid.UUID
 	ReofferSeconds float64
 }
 
 type FreeRidersRow struct {
-	ID      uuid.UUID
-	Refused bool
+	ID       uuid.UUID
+	Refused  bool
+	Stranger bool
 }
 
 // FreeRiders keeps the riders who have room. Somebody who declined this order or
 // let it time out is left out for a while, and marked as refused after that.
+//
+// A stranger comes from another call to /api/eval/actors than the order's
+// restaurant. Strangers are left out too, unless the order became READY less than
+// a minute ago or its own batch has no riders at all. Accounts without a batch,
+// so all real ones, are never strangers.
 func (q *Queries) FreeRiders(ctx context.Context, arg FreeRidersParams) ([]FreeRidersRow, error) {
-	rows, err := q.db.Query(ctx, freeRiders, arg.OrderID, arg.RiderIds, arg.ReofferSeconds)
+	rows, err := q.db.Query(ctx, freeRiders, arg.RiderIds, arg.OrderID, arg.ReofferSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +192,7 @@ func (q *Queries) FreeRiders(ctx context.Context, arg FreeRidersParams) ([]FreeR
 	var items []FreeRidersRow
 	for rows.Next() {
 		var i FreeRidersRow
-		if err := rows.Scan(&i.ID, &i.Refused); err != nil {
+		if err := rows.Scan(&i.ID, &i.Refused, &i.Stranger); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -229,7 +245,7 @@ UPDATE dispatch_jobs SET run_at = clock_timestamp() + make_interval(secs => $1::
 WHERE order_id = (
     SELECT order_id FROM dispatch_jobs
     WHERE run_at <= clock_timestamp()
-    ORDER BY ready_at
+    ORDER BY waiting, CASE WHEN waiting THEN run_at END, ready_at
     LIMIT 1
     FOR UPDATE SKIP LOCKED)
 RETURNING order_id
@@ -237,8 +253,11 @@ RETURNING order_id
 
 // The dispatch protocol: ARCHITECTURE section 7. Lock the order before anything
 // else here but LeaseJob, and touch at most one rider per transaction.
-// LeaseJob takes the due order that has waited longest, and hides it from the
-// other workers for a while. If this worker dies, the lease runs out.
+// LeaseJob takes a due order, and hides it from the other workers for a while. If
+// this worker dies, the lease runs out. Orders that found nobody free on their
+// last try come after all others. Within each group the oldest goes first, but a
+// waiting order that has been due for longer goes before it. Otherwise the oldest,
+// due again every second, would keep the workers from ever reaching the rest.
 func (q *Queries) LeaseJob(ctx context.Context, leaseSeconds float64) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, leaseJob, leaseSeconds)
 	var order_id uuid.UUID
@@ -309,19 +328,20 @@ func (q *Queries) ReserveSlot(ctx context.Context, id uuid.UUID) (int64, error) 
 }
 
 const retryJob = `-- name: RetryJob :exec
-UPDATE dispatch_jobs SET run_at = date_trunc('second', clock_timestamp()) + interval '1 second'
+UPDATE dispatch_jobs SET run_at = date_trunc('second', clock_timestamp()) + interval '1 second', waiting = true
 WHERE order_id = $1
 `
 
 // RetryJob tries again on the next whole second. Every waiting order then comes
 // due at the same moment, so that LeaseJob can take the longest-waiting one first.
+// Only this puts an order behind the new ones.
 func (q *Queries) RetryJob(ctx context.Context, orderID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, retryJob, orderID)
 	return err
 }
 
 const runJobNow = `-- name: RunJobNow :exec
-UPDATE dispatch_jobs SET run_at = clock_timestamp() WHERE order_id = $1
+UPDATE dispatch_jobs SET run_at = clock_timestamp(), waiting = false WHERE order_id = $1
 `
 
 func (q *Queries) RunJobNow(ctx context.Context, orderID uuid.UUID) error {
@@ -330,7 +350,7 @@ func (q *Queries) RunJobNow(ctx context.Context, orderID uuid.UUID) error {
 }
 
 const scheduleJob = `-- name: ScheduleJob :execrows
-UPDATE dispatch_jobs SET run_at = $1 WHERE order_id = $2
+UPDATE dispatch_jobs SET run_at = $1, waiting = false WHERE order_id = $2
 `
 
 type ScheduleJobParams struct {
@@ -347,7 +367,7 @@ func (q *Queries) ScheduleJob(ctx context.Context, arg ScheduleJobParams) (int64
 }
 
 const waitForOffer = `-- name: WaitForOffer :execrows
-UPDATE dispatch_jobs j SET run_at = f.expires_at
+UPDATE dispatch_jobs j SET run_at = f.expires_at, waiting = false
 FROM offers f
 WHERE j.order_id = $1 AND f.order_id = j.order_id AND f.status = 'PENDING'
 `
