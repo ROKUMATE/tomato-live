@@ -229,7 +229,7 @@ UPDATE dispatch_jobs SET run_at = clock_timestamp() + make_interval(secs => $1::
 WHERE order_id = (
     SELECT order_id FROM dispatch_jobs
     WHERE run_at <= clock_timestamp()
-    ORDER BY ready_at
+    ORDER BY waiting, ready_at
     LIMIT 1
     FOR UPDATE SKIP LOCKED)
 RETURNING order_id
@@ -237,8 +237,9 @@ RETURNING order_id
 
 // The dispatch protocol: ARCHITECTURE section 7. Lock the order before anything
 // else here but LeaseJob, and touch at most one rider per transaction.
-// LeaseJob takes the due order that has waited longest, and hides it from the
-// other workers for a while. If this worker dies, the lease runs out.
+// LeaseJob takes a due order, and hides it from the other workers for a while. If
+// this worker dies, the lease runs out. Orders that found nobody free on their
+// last try come after all others. Within each group the oldest goes first.
 func (q *Queries) LeaseJob(ctx context.Context, leaseSeconds float64) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, leaseJob, leaseSeconds)
 	var order_id uuid.UUID
@@ -309,19 +310,20 @@ func (q *Queries) ReserveSlot(ctx context.Context, id uuid.UUID) (int64, error) 
 }
 
 const retryJob = `-- name: RetryJob :exec
-UPDATE dispatch_jobs SET run_at = date_trunc('second', clock_timestamp()) + interval '1 second'
+UPDATE dispatch_jobs SET run_at = date_trunc('second', clock_timestamp()) + interval '1 second', waiting = true
 WHERE order_id = $1
 `
 
 // RetryJob tries again on the next whole second. Every waiting order then comes
 // due at the same moment, so that LeaseJob can take the longest-waiting one first.
+// Only this puts an order behind the new ones.
 func (q *Queries) RetryJob(ctx context.Context, orderID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, retryJob, orderID)
 	return err
 }
 
 const runJobNow = `-- name: RunJobNow :exec
-UPDATE dispatch_jobs SET run_at = clock_timestamp() WHERE order_id = $1
+UPDATE dispatch_jobs SET run_at = clock_timestamp(), waiting = false WHERE order_id = $1
 `
 
 func (q *Queries) RunJobNow(ctx context.Context, orderID uuid.UUID) error {
@@ -330,7 +332,7 @@ func (q *Queries) RunJobNow(ctx context.Context, orderID uuid.UUID) error {
 }
 
 const scheduleJob = `-- name: ScheduleJob :execrows
-UPDATE dispatch_jobs SET run_at = $1 WHERE order_id = $2
+UPDATE dispatch_jobs SET run_at = $1, waiting = false WHERE order_id = $2
 `
 
 type ScheduleJobParams struct {
@@ -347,7 +349,7 @@ func (q *Queries) ScheduleJob(ctx context.Context, arg ScheduleJobParams) (int64
 }
 
 const waitForOffer = `-- name: WaitForOffer :execrows
-UPDATE dispatch_jobs j SET run_at = f.expires_at
+UPDATE dispatch_jobs j SET run_at = f.expires_at, waiting = false
 FROM offers f
 WHERE j.order_id = $1 AND f.order_id = j.order_id AND f.status = 'PENDING'
 `
