@@ -2,7 +2,7 @@
 
 Backend that assigns food orders to the nearest free rider and streams the delivery live. Go, PostgreSQL 16, Redis 7.
 
-Under construction: accounts, orders, payments, rider locations, dispatch, live tracking and support work; there is no frontend yet. See [CONTEXT.md](CONTEXT.md).
+Everything that the brief requires works: accounts, orders, payments, rider locations, dispatch, live tracking and support. There is no frontend yet. See [CONTEXT.md](CONTEXT.md).
 
 ## Run it
 
@@ -99,6 +99,18 @@ make sim ARGS=-h                                        # all flags
 
 Riders ping every 5 seconds, poll their offers every second, accept, ride to the restaurant and on to the customer. Some ignore an offer or accept it too late, and some requests are sent twice at once. One customer in ten follows their order live. The simulator (`cmd/sim`) uses only the public API, and checks what the server told it: no order for two riders, nobody over capacity, no order lost, no duplicate order, and every follower sees every status in order and the rider move. It prints response times and exits with 1 if anything is wrong. For a deployment with a webhook secret of its own, set `WEBHOOK_SECRET`.
 
+## Deploy it
+
+One Ubuntu 24.04 server with 2 vCPU and 4 GB, with Caddy in front for HTTPS:
+
+```sh
+ssh root@SERVER 'bash -s' < scripts/server-setup.sh    # Docker, swap, limits, security updates
+scripts/deploy.sh root@SERVER api.example.com          # the current commit; goes back if it doesn't work
+scripts/verify-live.sh https://api.example.com         # checks it from outside
+```
+
+[docs/DEPLOY.md](docs/DEPLOY.md) is the checklist for the day, with what to do when something fails. `make prod` starts the same stack on your own machine, at `https://localhost` with a certificate that Caddy makes up, and `make prod-down` deletes it again.
+
 ## Work on it
 
 Needs Go; the right version downloads itself.
@@ -115,3 +127,4 @@ To test without Docker, set `TEST_DATABASE_URL` (a user who may create databases
 
 - [docs/BRIEF.md](docs/BRIEF.md): what was asked for
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it is designed, and why
+- [docs/DEPLOY.md](docs/DEPLOY.md): how it is deployed

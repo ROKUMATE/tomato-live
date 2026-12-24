@@ -48,6 +48,8 @@ One Go binary, clear modules. Postgres holds the truth. Redis holds only what ca
 | Realtime | SSE | WebSocket | Traffic is one-way, it's named in the contract, and it needs no upgrade handling at the proxy |
 | Hosting | One always-on VM with Docker Compose | Serverless or sleeping free tiers | The worker must run constantly and SSE connections are long-lived |
 
+**Production** is `docker-compose.prod.yml` on top of `docker-compose.yml`. Caddy ends HTTPS and is the only container that publishes ports, because Docker's firewall rules come before those of `ufw`. It neither collects nor compresses `/api/orders/*/track`, and it never logs a query, since that route takes a token there. A release is an image and a folder named after its commit. `scripts/deploy.sh` builds on the server, migrates, starts, and checks `/readyz` and the commit in `/healthz`. If that fails, the release before starts again, on the new schema. So **a migration must leave a schema that the release before can work with.**
+
 **Go stack:** Go (latest stable), chi, pgx v5, sqlc, goose migrations, go-redis v9, golang-jwt v5, slog, testcontainers-go.
 **Web:** Vite, React, TypeScript, Tailwind, TanStack Query, MapLibre GL with OpenFreeMap tiles (no API key).
 
@@ -67,6 +69,9 @@ internal/support          tools, LLM client, checker, delay classifier
 internal/evalhooks        /api/eval/actors (EVAL_MODE only)
 internal/platform         config, pg, redis, clock
 db/migrations, db/queries
+deploy/                   Caddyfile, and the part of the scripts that runs on the server
+scripts/                  server setup, deploy, live checks
+test/deploy               a container that stands in for the server, to try the scripts
 web/                      frontend, built into the binary with go:embed
 test/contract             black-box tests against BASE_URL
 test/race                 dispatch race tests
@@ -289,7 +294,7 @@ Test vector, secret `whsec_aiopen_r2_test`, `t=1700000000`, body `{"id":"evt_1"}
 ```
 
 - **Tools:** `get_order`, `get_timeline`, `get_rider_and_eta`, `get_delay_reason`. Their only parameter is an optional `order_id`. The caller comes from the JWT and is never a parameter, and every tool checks access again, so a prompt injection can't read another customer's order. Their results hold no names, dish names, ids or coordinates, so a restaurant can't speak to the model through its menu.
-- **Checker** (`check.go`). It throws a text away that has a number or a unit of time outside the placeholders, an unknown placeholder, or a word for a status that isn't the real one, in English, Hindi and Hinglish. The same goes for the real status next to "not" or "will be", for "that is not true", for "on time" about an order that is late or running late, for an ETA of an order that nobody has accepted yet, and for an answer to "where?" without `{{status}}` or to "why?" without `{{delay_reason}}`. It is strict on purpose: a wrong rejection costs only a nicer sentence.
+- **Checker** (`check.go`). It throws a text away that has a number or a unit of time outside the placeholders, an unknown placeholder, or a word for a status that isn't the real one, in English, Hindi and Hinglish. The same goes for the real status next to "not" or "will be", for "that is not true", for "on time" about an order that is late or running late, for an ETA of an order that nobody has accepted yet, and for an answer to "where?" without `{{status}}` or to "why?" without `{{delay_reason}}`. It also throws away every offer of something that nobody here does: updates, notifications, calls, refunds, compensation, or a person who takes over (`promise.go`). It is strict on purpose: a wrong rejection costs only a nicer sentence.
 - **The facts are read again after the model has answered**, and the text is checked against those. The order may have moved on in the meantime.
 - **Template.** After a rejected text, a timeout (8s for everything), a provider error, more than 4 rounds of tool calls, a reached limit, or without an API key, an English text made from the same facts takes over. Still a 200, with `source: "template"`.
 - **Cost.** 20 questions per user in any 60 seconds, then 429 with `Retry-After`. `LLM_DAILY_LIMIT` (500) counts the requests to the model per UTC day, before they are sent, and there are no retries that it wouldn't see. The counts are in Redis. Without Redis nobody can count, so templates answer. A question has at most 500 characters, and a reply of the model 1,024 tokens.
@@ -327,6 +332,8 @@ Error envelope everywhere, including 404, 405 and panics:
 ```
 
 400 malformed or failed validation, 401 no or bad token, 403 wrong role or not yours, 404, 409 state conflict, 422 semantic mismatch, 429. A rider can only use their own `:id` (admins excepted). Admins come from env config, never from public signup.
+
+A client that hangs up gets no answer, and its request is a 499 in the logs, not a 500. `GET /healthz` returns the commit that is running as `version`.
 
 Also: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/riders/:id/offers/:offerId/decline`, `GET /api/orders` (role-scoped list), `GET /api/restaurants`, `GET /healthz`, `GET /readyz`.
 

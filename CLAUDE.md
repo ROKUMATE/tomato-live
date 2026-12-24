@@ -19,6 +19,9 @@ Backend for a food-delivery dispatcher, in Go. One binary; Postgres holds the tr
 | `make contract` | Black-box tests in `test/contract` against `BASE_URL` (default `http://localhost:8080`). |
 | `make sim` | Simulator against `BASE_URL`, flags in `ARGS="--riders 100 --orders 300"`. Exits 1 on a double assignment, an overloaded rider, a lost order, a follower who misses something, or a 5xx |
 | `make build` | `bin/tomato` and `bin/sim` |
+| `make prod` | The production stack here, at `https://localhost` with Caddy's own certificate. `make prod-down` deletes it with its data |
+| `make shellcheck` | All scripts |
+| `test/deploy/run.sh` | The deploy scripts against a container that stands in for the server |
 
 Also: `make generate` (sqlc), `make down`, `make logs`.
 Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` together to run the tests without Docker.
