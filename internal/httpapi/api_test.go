@@ -28,6 +28,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/payments"
 	"github.com/ROKUMATE/tomato-live/internal/platform/clock"
 	"github.com/ROKUMATE/tomato-live/internal/platform/redis"
+	"github.com/ROKUMATE/tomato-live/internal/ratelimit"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 	"github.com/ROKUMATE/tomato-live/internal/support"
 	"github.com/ROKUMATE/tomato-live/internal/testkit"
@@ -62,6 +63,7 @@ type options struct {
 	offerTTL     time.Duration              // 30s when 0
 	redisVia     func(server string) string // returns the address to use instead
 	support      support.Config             // templates only when empty
+	limits       *ratelimit.Config          // no limits when nil
 }
 
 func newAPI(t *testing.T) *api {
@@ -117,6 +119,10 @@ func newAPIWith(t *testing.T, o options) *api {
 	}
 	if !o.evalOff {
 		deps.Eval = evalhooks.NewService(pool, tokens, store)
+	}
+	if o.limits != nil {
+		o.limits.KeyPrefix = testkit.RedisPrefix()
+		deps.Limits = ratelimit.New(rdb, *o.limits)
 	}
 	a.router = httpapi.NewRouter(deps)
 	return a

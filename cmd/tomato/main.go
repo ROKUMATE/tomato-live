@@ -26,6 +26,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/platform/logging"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg"
 	"github.com/ROKUMATE/tomato-live/internal/platform/redis"
+	"github.com/ROKUMATE/tomato-live/internal/ratelimit"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 	"github.com/ROKUMATE/tomato-live/internal/support"
 	"github.com/ROKUMATE/tomato-live/internal/track"
@@ -127,6 +128,11 @@ func serve(ctx context.Context) error {
 			{Name: "postgres", Ping: pool.Ping},
 			{Name: "redis", Ping: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
 		},
+	}
+	if cfg.RateLimit {
+		deps.Limits = ratelimit.New(rdb, ratelimit.Config{TrustedProxy: cfg.TrustedProxy})
+	} else {
+		slog.Warn("RATE_LIMIT is off: only support questions are limited")
 	}
 	if cfg.DispatchWorkers == 0 {
 		slog.Warn("DISPATCH_WORKERS is 0: another copy of the app has to dispatch the orders")

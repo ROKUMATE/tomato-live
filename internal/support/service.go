@@ -26,6 +26,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/orders"
 	"github.com/ROKUMATE/tomato-live/internal/platform/clock"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
+	"github.com/ROKUMATE/tomato-live/internal/ratelimit"
 )
 
 const maxQuestionRunes = 500
@@ -106,15 +107,16 @@ func (s *Service) handleAsk(w http.ResponseWriter, r *http.Request) {
 	}
 
 	mayUseModel := s.model != nil
-	wait, err := s.limits.question(ctx, caller.ID)
-	if err != nil {
+	asked, err := s.limits.question(ctx, caller.ID)
+	if err == nil {
+		ratelimit.SetHeaders(w, questionsPerMinute, asked.left, asked.all)
+	} else {
 		slog.WarnContext(ctx, "support can't count questions, so it answers without the model", "error", err)
 		mayUseModel = false
 	}
-	if wait > 0 {
-		w.Header().Set("Retry-After", strconv.Itoa(int((wait+time.Second-1)/time.Second)))
-		respond.Error(ctx, w, respond.NewError(http.StatusTooManyRequests, "RATE_LIMITED",
-			"You can ask "+strconv.Itoa(questionsPerMinute)+" questions per minute. Please try again shortly"))
+	if asked.wait > 0 {
+		ratelimit.Refuse(ctx, w, asked.wait,
+			"You can ask "+strconv.Itoa(questionsPerMinute)+" questions per minute. Please try again shortly")
 		return
 	}
 

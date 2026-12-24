@@ -57,6 +57,13 @@ type Config struct {
 	DispatchRadius    float64
 	DispatchMaxRadius float64
 
+	// RateLimit holds back callers who send too much.
+	RateLimit bool
+	// TrustedProxy says that every request comes through a proxy of ours, which adds
+	// the client's address to X-Forwarded-For. Without such a proxy clients could
+	// write there what they like.
+	TrustedProxy bool
+
 	// AnthropicAPIKey lets a language model word the support answers. Without it they
 	// come from templates.
 	AnthropicAPIKey string
@@ -88,6 +95,9 @@ func Load(getenv func(string) string) (Config, error) {
 		DispatchWorkers:   r.integer("DISPATCH_WORKERS", 8, 0, 200),
 		DispatchRadius:    float64(r.integer("DISPATCH_RADIUS_M", 5000, 1, maxRadius)),
 		DispatchMaxRadius: float64(r.integer("DISPATCH_MAX_RADIUS_M", 8000, 1, maxRadius)),
+
+		RateLimit:    r.boolean("RATE_LIMIT", true),
+		TrustedProxy: r.boolean("TRUSTED_PROXY", false),
 
 		AnthropicAPIKey: r.get("ANTHROPIC_API_KEY"),
 		LLMModel:        r.optional("LLM_MODEL", "claude-haiku-5-5"),

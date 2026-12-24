@@ -9,6 +9,13 @@ info:
 
     Every error, including 404, 405 and 500, has the same shape: see the `Error` schema.
     Quote its `request_id` when reporting a problem.
+
+    **Limits per minute.** For each account: 600 new orders, 600 pings, 30,000 `GET` requests, 20 support
+    questions, and 3,000 other requests. For each IP address: 60 logins and registrations together, and
+    120 calls to `/api/eval/actors`. The payment webhook has none. You can use a whole minute's worth at
+    once, and it comes back evenly. Every limited route answers with `RateLimit-Limit`,
+    `RateLimit-Remaining` and `RateLimit-Reset` (seconds until all of it is back). Over the limit you get
+    a 429 with `Retry-After`.
 servers:
   - url: /
 tags:
@@ -76,6 +83,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/auth/login:
@@ -101,6 +109,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/orders:
@@ -162,6 +171,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
     get:
       tags: [orders]
@@ -187,6 +197,7 @@ paths:
                   next_cursor: {$ref: '#/components/schemas/NextCursor'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/orders/{id}:
@@ -212,6 +223,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/OrderNotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/orders/{id}/track:
@@ -234,6 +246,8 @@ paths:
         misses one is right again with the next. The stream ends after `DELIVERED` or `CANCELLED`.
         `EventSource` then connects again, so close it when you see one of those.
 
+        An account can have 1,000 streams open at once. One more is a 429 `TOO_MANY_STREAMS`.
+
         A comment comes every 15 seconds, to keep proxies from closing a quiet connection.
 
         ```
@@ -254,6 +268,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/OrderNotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
         '503':
           description: '`SHUTTING_DOWN`: the server is restarting, connect again in a few seconds'
@@ -310,6 +325,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/riders/{id}/location:
@@ -349,6 +365,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/LocationsDown'}
 
@@ -377,6 +394,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/riders/{id}/offers/{offerId}/accept:
@@ -398,6 +416,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/OfferNotFound'}
         '409': {$ref: '#/components/responses/OfferClosed'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/riders/{id}/offers/{offerId}/decline:
@@ -419,6 +438,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/OfferNotFound'}
         '409': {$ref: '#/components/responses/OfferClosed'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/restaurants:
@@ -445,6 +465,7 @@ paths:
                   next_cursor: {$ref: '#/components/schemas/NextCursor'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/payments/webhook:
@@ -539,6 +560,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/OrderNotFound'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/support/ask:
@@ -596,15 +618,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
-        '429':
-          description: '`RATE_LIMITED`: more than 20 questions within a minute'
-          headers:
-            Retry-After:
-              description: Seconds until you may ask again
-              schema: {type: integer}
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Error'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/ops/delays:
@@ -647,6 +661,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/eval/actors:
@@ -702,6 +717,7 @@ paths:
                     items: {$ref: '#/components/schemas/Actor'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/LocationsDown'}
 
@@ -842,6 +858,32 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
+    RateLimited:
+      description: |
+        `RATE_LIMITED`: too many requests. Try again after `Retry-After` seconds.
+        On the live stream also `TOO_MANY_STREAMS`
+      headers:
+        Retry-After:
+          description: Seconds until you may try again
+          schema: {type: integer, minimum: 1}
+        RateLimit-Limit:
+          description: Requests per minute, which is also how many you can send at once
+          schema: {type: integer}
+        RateLimit-Remaining:
+          description: Requests you can still send right now
+          schema: {type: integer}
+        RateLimit-Reset:
+          description: Seconds until you have all of them again
+          schema: {type: integer}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example:
+            error:
+              code: RATE_LIMITED
+              message: More than 600 requests per minute. Please slow down
+              details: {}
+              request_id: 7b0c7a54-4c5c-4a0e-9a55-0d6f3c1c2f11
     LocationsDown:
       description: '`LOCATION_STORE_UNAVAILABLE`: rider locations are not available right now'
       content:
