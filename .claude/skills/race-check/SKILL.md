@@ -7,8 +7,6 @@ description: Prove dispatch is safe under concurrency. Runs the dispatch race te
 
 Run the three parts in order. Keep going after a failure, so that the report is complete.
 
-**The simulator (G2) doesn't exist yet**, so `make sim` exits non-zero on purpose. Report it as NOT RUN, never as passing, until `cmd/sim` is written.
-
 ## 1. Race tests
 
 `make race > race.txt 2>&1` takes about 5 minutes and needs Docker. `RACE_COUNT=3` is what CI runs; it is no replacement for 20 after a change to the protocol.
@@ -33,11 +31,34 @@ After a change to a guard (`load < capacity`, the CHECK on `riders.load`, `one_l
 
 ## 2. Simulator
 
-Needs a running server (`make dev`): `make sim BASE_URL=http://localhost:8080`.
+Needs a running server (`make dev`) with `EVAL_MODE=true`. This is the judges' load, and takes about 5 minutes:
+
+```sh
+make sim BASE_URL=http://localhost:8080 ARGS="--riders 100 --orders 300 --duration 2m"
+```
+
+Run it twice without wiping the database: the second run proves that leftovers don't matter. A short version, as in CI: `ARGS="--riders 20 --orders 60 --duration 20s --speed 200 --wait 3m"`. Other flags: `ARGS=-h`.
+
+It knows the server by its HTTP API only, so it runs against a deployment too. It exits with 1, and that is a FAIL, on any violation, 5xx or lost order. It then names the orders and riders:
+
+| Violation | Meaning |
+|---|---|
+| `double_assignment` | Accepts of two offers for one order were both answered with 200 |
+| `over_capacity` | A rider held more accepted orders than their capacity |
+| `lost_order` | An order was created and not delivered in time. READY without a rider at the end: dispatch dropped it, or `--wait` was too short for the load |
+| `duplicate_create`, `one_order_for_two_creates` | Idempotent creation is broken |
+| `late_accept_won` | An accept 31s after the offer was seen got a 200 |
+| `wrong_status`, `wrong_rider` | At the end the server says something else than it told us during the run |
+| `unexpected_answer` | A request got a status it should not get. The detail has the answer |
+
+What to read besides the result:
+- `first offer`, `a rider was free`: this is dispatch itself. Above about 2s something is wrong, even if the run passed. Up to 1.1s is the riders' polling.
+- `it had to wait for a rider` is about supply, not speed.
+- `REPEATS` and `OFFERS … expired` must not be 0, or the run was too gentle.
 
 ## 3. SQL invariants
 
-Run after the simulator, against the same database. Without a simulator, run them after `make contract` instead, and say so.
+Run after the simulator, against the same database.
 
 ```sh
 docker compose exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" "$POSTGRES_DB"' < test/race/invariants.sql
@@ -64,5 +85,5 @@ docker compose exec -T postgres sh -c 'psql -X -U "$POSTGRES_USER" "$POSTGRES_DB
 | Part | Result | Evidence |
 |---|---|---|
 | Race tests x20 | pass / FAIL / NOT RUN | last lines of output |
-| Simulator | pass / FAIL / NOT RUN | orders, assigned, delivered, stuck |
+| Simulator, both runs | pass / FAIL / NOT RUN | orders created and delivered, violations, p95 of the first offer when a rider was free |
 | Invariants | pass / FAIL / NOT RUN | number of rows, and the rows themselves; how many orders and offers were checked |

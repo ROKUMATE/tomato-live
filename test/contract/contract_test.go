@@ -41,7 +41,7 @@ func TestMain(m *testing.M) {
 
 // TestBrief has one subtest per requirement, in the order of docs/BRIEF.md. M3,
 // M4 and Hook_rider_offers wait for the real 30 and 60 seconds, so they run in
-// parallel with each other, after the rest.
+// parallel with each other, after the rest, so also after the load of G2.
 func TestBrief(t *testing.T) {
 	t.Run("M1_auth_and_roles", authAndRoles)
 	t.Run("M2_order_state_machine", orderStateMachine)
@@ -53,6 +53,7 @@ func TestBrief(t *testing.T) {
 	t.Run("Docs", docs)
 	t.Run("Hook_eval_actors", evalActors)
 	t.Run("Hook_rider_offers", riderOffers)
+	t.Run("G2_simulator", simulator)
 }
 
 // pending fails, always. A requirement passes only when its entry in TestBrief

@@ -13,7 +13,7 @@ Checks a running server the way the judges will: over HTTP only.
 2. Check it is up: `curl -fsS "$BASE_URL/readyz"`. If it isn't, and the target is localhost, run `make dev`. If it still isn't, stop and say so. Don't report results for a server you couldn't reach.
    Check that it is ours: `/healthz` must answer `{"status":"ok"}`. Something else may be on port 8080; then use `APP_PORT=18080 make dev`.
    The target needs `EVAL_MODE=true`, `MOCK_PAYMENTS=true`, and `WEBHOOK_SECRET` as in the brief (or pass the same `WEBHOOK_SECRET` to `make contract`).
-3. Run `make contract BASE_URL=<target>` and keep the full output. Don't set `FINISHED_ONLY`: it hides what is missing. It takes about 70 seconds, because it waits for the brief's real 30 and 60 seconds.
+3. Run `make contract BASE_URL=<target>` and keep the full output. Don't set `FINISHED_ONLY`: it hides what is missing. It takes about two minutes: G2 runs the simulator first, and then M3 and M4 wait for the brief's real 30 and 60 seconds.
 
 ## Report
 
@@ -26,7 +26,8 @@ One row per requirement, in brief order: M1 to M7, the contract endpoints, the t
 - Result comes from the matching `TestBrief/<id>_...` subtest and nothing else.
 - A requirement whose test says "not implemented" or "no behaviour test yet" is a FAIL.
 - A requirement with no subtest is a FAIL with "no contract test" as evidence.
-- G1 and G2 can't be seen over HTTP. Take them from the `race-check` skill, or write "not run".
+- G1 can't be seen over HTTP. Take it from the `race-check` skill, or write "not run".
+- G2 is `G2_simulator`: 200 orders and 100 riders, all of whom answer. Its evidence is the `ORDERS` and `RESULT` lines of the summary. The harder run, with riders who ignore offers, is part of `race-check`.
 - Finish with the target URL, the date and the pass count.
 
 ## Rules for test/contract
