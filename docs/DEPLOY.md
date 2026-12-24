@@ -95,7 +95,7 @@ Put the password in single quotes: `ADMIN_PASSWORD='...'`. Otherwise a `$` in it
 scripts/verify-live.sh https://$SITE
 ```
 
-- [ ] `All 7 checks passed`, after about 8 minutes. It runs the contract tests, the judges' load (100 riders, 300 orders in 2 minutes), looks at live events, holds 300 streams open for a minute, and tries the ports that must be closed.
+- [ ] `All 7 checks passed`, after about 12 minutes. It runs the contract tests, the judges' load (100 riders, 300 orders in 2 minutes), looks at live events, holds 300 streams open for a minute, and tries the ports that must be closed.
 
 Restart the server once more, and see that it comes back by itself:
 

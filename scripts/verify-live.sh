@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks a deployment from outside, the way the judges will. Takes about 8 minutes.
+# Checks a deployment from outside, the way the judges will. Takes about 12 minutes.
 #
 #   scripts/verify-live.sh https://api.example.com
 #
