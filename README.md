@@ -31,11 +31,34 @@ curl -s -X POST localhost:8080/api/riders/$RIDER/offers/$OFFER/accept -H "Author
 
 The rider then moves the order to PICKED_UP and DELIVERED. Riders send `POST /api/riders/{id}/location` with `{"lat", "lng"}` every 5 seconds, and get no offers after 60 seconds of silence. `/docs` describes every call.
 
+### Isolation between test runs
+
+You can call `/api/eval/actors` as often as you like, also at the same place, without wiping the database. Each call is a batch:
+
+- An order goes to the riders of its restaurant's batch first, whoever else is nearer.
+- Riders of another batch get it only in its first minute as READY, or when its own batch has no riders at all. The second rule is for tests that create riders and restaurants in separate calls.
+- Accounts made with `/api/auth/register` belong to no batch and match everybody.
+
+So orders left over from one test don't take the riders of the next, and riders left over don't get its orders while it has a free rider of its own. For the cleanest result, create riders and restaurants in one call.
+
 **Never use `EVAL_MODE` in production.** Anyone can create accounts, and the server trusts the prices that clients send, so a customer could order anything for ₹1. With it off, every price comes from the restaurant's menu.
 
 **The same goes for `MOCK_PAYMENTS`**, which lets customers pay for their orders without money. Use a private `WEBHOOK_SECRET` as well: the one in `.env.example` is public.
 
 If your `.env` is from before orders existed, copy `WEBHOOK_SECRET`, `EVAL_MODE` and `MOCK_PAYMENTS` into it from `.env.example`.
+
+## Simulate a busy evening
+
+With the server running:
+
+```sh
+make sim                                                # 200 orders, 100 moving riders, 2 minutes
+make sim ARGS="--riders 100 --orders 300 --speed 200"   # more orders than the riders can carry at once
+make sim BASE_URL=https://example.com                   # any deployment with EVAL_MODE=true
+make sim ARGS=-h                                        # all flags
+```
+
+Riders ping every 5 seconds, poll their offers every second, accept, ride to the restaurant and on to the customer. Some ignore an offer or accept it too late, and some requests are sent twice at once. The simulator (`cmd/sim`) uses only the public API, and checks what the server told it: no order for two riders, nobody over capacity, no order lost, no duplicate order. It prints response times and exits with 1 if anything is wrong. For a deployment with a webhook secret of its own, set `WEBHOOK_SECRET`.
 
 ## Work on it
 

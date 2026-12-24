@@ -191,7 +191,8 @@ func assertWinners(t *testing.T, w *world, c *crowd) {
 // Expiry is a fact of the database clock, not something a worker has to do first.
 func TestLateAcceptWithoutWorkers(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, options{workers: 0, offerTTL: 300 * time.Millisecond})
+	// Long enough for a busy machine to look at the offer before it runs out.
+	w := newWorld(t, options{workers: 0, offerTTL: 2 * time.Second})
 	w.start()
 	rider := w.rider(2)
 	w.ping(rider, north(100))

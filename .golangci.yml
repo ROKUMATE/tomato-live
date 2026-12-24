@@ -4,6 +4,7 @@ run:
 linters:
   enable:
     - bodyclose
+    - depguard
     - errorlint
     - gosec
     - misspell
@@ -12,6 +13,15 @@ linters:
     - rowserrcheck
     - sqlclosecheck
     - unconvert
+  settings:
+    depguard:
+      rules:
+        black-box:
+          list-mode: lax
+          files: ["**/cmd/sim/*.go", "**/test/contract/*.go"]
+          deny:
+            - pkg: github.com/ROKUMATE/tomato-live/internal
+              desc: the simulator and the contract tests know the server by its HTTP API only
   exclusions:
     presets: [std-error-handling]
     rules:

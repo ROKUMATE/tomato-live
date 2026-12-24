@@ -57,6 +57,7 @@ jobs:
           curl -fsS http://localhost:8080/healthz
           curl -fsS http://localhost:8080/readyz
           curl -fsS http://localhost:8080/docs | grep -q swagger-ui
+      - run: make sim ARGS="--riders 20 --orders 60 --duration 20s --speed 200 --wait 3m"
       # Requirements that are still pending(...) are skipped, and the rest must pass.
       - run: make contract FINISHED_ONLY=1
       - if: failure()

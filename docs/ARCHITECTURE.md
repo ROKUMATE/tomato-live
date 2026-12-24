@@ -14,7 +14,7 @@ The API is ordinary CRUD. The hard part is four races and one arithmetic trap.
 | 4 | Cancel races with accept | Rider holds a cancelled order, slot leaks | Every order mutation locks the order row first |
 | 5 | Webhook retried in parallel | Double processing | Event id is a primary key, inserted in the same transaction as its effect |
 | 6 | Rate limiting by IP | The judges' 100 riders share one IP, so you throttle your own evaluation | Limit by token subject, with generous limits |
-| 7 | Leftover riders from an earlier test run | They steal offers from the next test | Riders who really pinged always rank above riders who were only seeded (section 6) |
+| 7 | Leftover riders and orders from an earlier test run | They steal the offers, or the riders, of the next test | Every call to `/api/eval/actors` is a batch, and batches keep to themselves. Riders who really pinged rank above riders who were only seeded (section 6) |
 
 ## 2. Shape
 
@@ -78,14 +78,14 @@ CONTEXT.md                living state, decisions, what's next
 
 `riders.id` and `restaurants.id` equal the user's id, so the ids from `/api/eval/actors` work everywhere.
 
-- `users(id uuid pk, role, name, email unique null, password_hash null)`
+- `users(id uuid pk, role, name, email unique null, password_hash null, eval_batch uuid null)`: `eval_batch` says which call to `/api/eval/actors` made the user, and is NULL for real accounts
 - `customers(id pk → users, lat, lng)`: the stored address. There is a row only when the customer gave one
 - `restaurants(id pk → users, lat, lng, prep_minutes, menu jsonb)`
 - `riders(id pk → users, capacity int, load int default 0, CHECK (load BETWEEN 0 AND capacity))`
 - `orders(id, customer_id, restaurant_id, rider_id null, status, payment_status, items jsonb, total numeric(12,2), pickup_lat/lng, drop_lat/lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at)` with `UNIQUE (customer_id, idempotency_key)`
 - `order_events(id bigserial, order_id, type, from_status, to_status, actor_role, actor_id, data jsonb, at)`: append-only, feeds the timeline, support answers and delay reasons
 - `offers(id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at)`, status `PENDING | ACCEPTED | DECLINED | EXPIRED | REVOKED`
-- `dispatch_jobs(order_id pk, run_at, ready_at)`
+- `dispatch_jobs(order_id pk, run_at, ready_at, waiting)`, with an index in the order in which workers lease (section 7)
 - `payment_events(id text pk, order_id, amount, received_at)`
 
 The index that makes double assignment impossible even if the code has a bug:
@@ -155,6 +155,7 @@ return 1
 - **Offline** = `riders:seen` score older than 60s. Dispatch checks this at query time, so it's right even if the sweeper is late. A sweeper every 5s removes stale members from `geo:riders`, `riders:seen` and `riders:seeded`. It is one Lua script: if it read first and deleted later, it could remove a rider who pinged in between.
 - **Nearest:** `GEOSEARCH geo:riders FROMLONLAT lng lat BYRADIUS 5000 m ASC COUNT 50 WITHDIST`, drop offline riders, then keep those with `load < capacity` from Postgres. If all 50 are full, double COUNT and search again. After two empty rounds, or as soon as the whole circle has been seen, widen the radius to 8 km.
 - **Seeded riders.** `/api/eval/actors` doesn't tell the tests where riders are. In EVAL_MODE, place new riders within 1 km of `near`, mark them seen now, and add them to `riders:seeded`. Rank them after every rider who has really pinged. A real ping removes the mark. So when the search finds only seeded riders it goes on doubling COUNT: 50 seeded riders next to the restaurant could otherwise hide the one who pings, just behind them. Seeding writes no `rider:{id}` hash, or the jump from the made-up position to the first ping would count as speed.
+- **Isolation between test runs.** The judges may call `/api/eval/actors` many times at one place. So every call is a batch, and an order belongs to the batch of its restaurant. Riders of the same batch come first, before refused and seeded are even looked at, and the search goes on past strangers, up to 8 km, to find one. Riders of another batch are used only while the order has been READY for less than 60s, or when its own batch has no riders at all. So leftover orders don't take the riders of the next test, leftover riders don't get its orders while it has a free rider, and a test that creates riders and restaurants in two calls still works. An account without a batch, so every real one, matches everybody: in production the rule does nothing. It decides only which riders a search returns. The locks and the guards are the same.
 - **Redis loss:** every rider pings again within 5s, so the index rebuilds itself. No order or assignment lives only in Redis.
 
 Scaling answer: 4,000 riders every 5s is 800 writes/s. This script did about 67,000/s in `redis-benchmark` on a 2-core box. Beyond one node, shard `geo:riders` by city zone and query the neighbouring zones.
@@ -173,11 +174,15 @@ Scaling answer: 4,000 riders every 5s is 800 writes/s. This script did about 67,
 UPDATE dispatch_jobs SET run_at = clock_timestamp() + interval '5 seconds'
 WHERE order_id = (
   SELECT order_id FROM dispatch_jobs WHERE run_at <= clock_timestamp()
-  ORDER BY ready_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+  ORDER BY waiting, CASE WHEN waiting THEN run_at END, ready_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING order_id;
 ```
 
-If a worker dies, the lease runs out and another picks the order up. `ORDER BY ready_at` serves the longest-waiting order first when slots are scarce.
+If a worker dies, the lease runs out and another picks the order up. `ready_at` serves the longest-waiting order first when slots are scarce.
+
+**Why `waiting` comes first.** An order that found nobody free is tried again every second. With 2,000 of those, oldest first, 8 workers never got to a new order, even when a rider stood at its door. So the job remembers how its last try ended: finding nobody sets `waiting`, and an offer, an open offer or a decline clears it. Orders that aren't waiting go first. Waiting ones still go longest-waiting first among themselves. The price: while slots are scarce and new orders keep coming, a new order can take a slot that an older one was waiting for.
+
+**Why `run_at` comes next for waiting orders.** They all come due on the same whole second, so `ready_at` decides, as long as the workers can try all of them within that second. When there are more, the oldest are due again before the rest had a turn. If they went first again, the rest would never be tried, even with a free rider next door. That happens as soon as the oldest can't be served at all, like the leftovers of a test run whose riders are gone (section 6). So an order that has been due for longer goes first, and every waiting order gets its turn.
 
 **Tick, step A (settle), one tx**
 1. `SELECT status, rider_id FROM orders WHERE id=$1 FOR UPDATE`. Not READY, or already has a rider: delete the job, done.
@@ -189,9 +194,9 @@ If a worker dies, the lease runs out and another picks the order up. `ORDER BY r
 2. `UPDATE riders SET load = load + 1 WHERE id=$1 AND load < capacity RETURNING id`. No row: roll back, next candidate.
 3. Insert the offer with `expires_at = clock_timestamp() + 30s`, set the job's `run_at` to match, commit.
 4. Unique violation on `one_live_offer`: roll back and stop. Another worker already offered it.
-5. No candidate at all: a transaction of its own locks the order, deletes the job if the order is finished, does nothing if it has a live offer by now, and sets `run_at` to the **next whole second** of the database clock.
+5. No candidate at all: a transaction of its own locks the order, deletes the job if the order is finished, does nothing if it has a live offer by now, and sets `waiting`, and `run_at` to the **next whole second** of the database clock.
 
-**Why the next whole second (changed from `clock_timestamp() + 1s`).** `ORDER BY ready_at` can only choose between orders that are due at the same time. With +1s each waiting order keeps a phase of its own. A has waited 10 minutes and is due at 1.0 and 2.0. B has waited 2 seconds and is due at 1.9. A slot frees at 1.5, B wakes up alone at 1.9 and takes it, and A finds nobody at 2.0. This can go on for ever. When all of them are due on the second, the longest-waiting order is leased first. What remains: a brand-new READY order is tried at once, so it can still take a slot that was freed within that second.
+**Why the next whole second (changed from `clock_timestamp() + 1s`).** Ordering by `ready_at` can only choose between orders that are due at the same time. With +1s each waiting order keeps a phase of its own. A has waited 10 minutes and is due at 1.0 and 2.0. B has waited 2 seconds and is due at 1.9. A slot frees at 1.5, B wakes up alone at 1.9 and takes it, and A finds nobody at 2.0. This can go on for ever. When all of them are due on the second, the longest-waiting order is leased first. What remains is the price above: a brand-new READY order is tried at once, before all of them.
 
 If 10 candidates in a row turn out to be full, or the list ends, the free riders are loaded again. A worker gives up after 5s, when its lease ends. When Redis doesn't answer, the order is tried again on the next second, but that is not recorded as "no rider".
 
@@ -213,7 +218,7 @@ If 10 candidates in a row turn out to be full, or the list ends, the free riders
 
 Step B locks the rider before it inserts the offer. That is not a breach of rule 1: only a transaction that holds the same order lock could wait for that insert. A host that vanishes in the middle of a transaction would keep its locks until TCP notices, so Postgres ends transactions that are idle for 10s.
 
-A rider who declined or timed out on this order is skipped while anyone else is available. If nobody else is, they can be offered it again after 15s, as a new offer id.
+A rider who declined or timed out on this order is skipped while anyone else of their batch (section 6) is available. If nobody else is, they can be offered it again after 15s, as a new offer id.
 
 **Accept, one tx**
 

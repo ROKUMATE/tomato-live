@@ -14,6 +14,7 @@ import (
 
 	"github.com/ROKUMATE/tomato-live/internal/platform/clock"
 	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
+	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 	"github.com/ROKUMATE/tomato-live/internal/testkit"
 )
@@ -104,6 +105,21 @@ func (f *fixture) ready(t *testing.T, since time.Duration) uuid.UUID {
 	return id
 }
 
+// batch puts riders, and the restaurants of orders, into one new eval batch, as if
+// one call to /api/eval/actors had created them.
+func (f *fixture) batch(t *testing.T, ridersAndOrders ...uuid.UUID) {
+	t.Helper()
+	f.exec(t, `UPDATE users SET eval_batch = $1
+		WHERE id = ANY ($2) OR id IN (SELECT restaurant_id FROM orders WHERE id = ANY ($2))`, uuid.New(), ridersAndOrders)
+}
+
+func (f *fixture) seed(t *testing.T, id uuid.UUID, at geo.Point) {
+	t.Helper()
+	if err := f.store.Seed(t.Context(), map[uuid.UUID]geo.Point{id: at}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func (f *fixture) runOnce(t *testing.T) {
 	t.Helper()
 	if worked, err := f.RunOnce(t.Context()); err != nil || !worked {
@@ -129,6 +145,15 @@ func (f *fixture) events(t *testing.T, id uuid.UUID) string {
 
 func TestCandidatesAreRanked(t *testing.T) {
 	t.Parallel()
+	for name, oneBatch := range map[string]bool{"real accounts": false, "within one eval batch": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			testCandidatesAreRanked(t, oneBatch)
+		})
+	}
+}
+
+func testCandidatesAreRanked(t *testing.T, oneBatch bool) {
 	f := newFixture(t, Config{})
 	order := f.ready(t, 0)
 	refuse := func(id uuid.UUID, ago string) {
@@ -137,9 +162,7 @@ func TestCandidatesAreRanked(t *testing.T) {
 	}
 	seed := func(metres float64) uuid.UUID {
 		id := f.rider(t, 0)
-		if err := f.store.Seed(t.Context(), map[uuid.UUID]geo.Point{id: north(metres)}); err != nil {
-			t.Fatal(err)
-		}
+		f.seed(t, id, north(metres))
 		return id
 	}
 	refusedLongAgo, refusedJustNow, refusedSeeded := f.riderAt(t, 100), f.riderAt(t, 110), seed(120)
@@ -150,6 +173,9 @@ func TestCandidatesAreRanked(t *testing.T) {
 	full := f.rider(t, 2)
 	f.ping(t, full, north(50))
 	f.ping(t, uuid.New(), north(10)) // pinged, but has no account
+	if oneBatch {
+		f.batch(t, order, refusedLongAgo, refusedJustNow, refusedSeeded, seeded, far, near, full)
+	}
 
 	found, err := f.candidates(t.Context(), order, kitchen)
 	if err != nil {
@@ -223,6 +249,111 @@ func TestRadiusWidensOnlyWhenNobodyIsFree(t *testing.T) {
 	assertFound(near)
 	f.exec(t, `UPDATE riders SET load = 2 WHERE id = $1`, near)
 	assertFound(far)
+}
+
+// The judges may run their tests one after the other at the same place.
+func TestLeftoverOrdersLeaveTheNextTestAlone(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, Config{})
+	leftovers := []uuid.UUID{f.rider(t, 0)} // batch A had a rider, who is gone
+	for range 20 {
+		leftovers = append(leftovers, f.ready(t, 61*time.Second))
+	}
+	f.batch(t, leftovers...)
+	b1, b2 := f.riderAt(t, 100), f.riderAt(t, 200)
+	order := f.ready(t, 0)
+	f.batch(t, b1, b2, order)
+
+	for range 3 {
+		for range 21 {
+			f.runOnce(t)
+		}
+		f.exec(t, `UPDATE dispatch_jobs SET run_at = clock_timestamp()`)
+	}
+	if got := f.offeredTo(t, order); got != b1 {
+		t.Errorf("the order of batch B was offered to %s, want its nearest rider", got)
+	}
+	if n := scan[int](t, f, `SELECT count(*) FROM offers`); n != 1 {
+		t.Errorf("%d offers were made, want only that one", n)
+	}
+	if n := scan[int](t, f, `SELECT count(*) FROM dispatch_jobs WHERE waiting`); n != 20 {
+		t.Errorf("%d orders of batch A are waiting, want all 20", n)
+	}
+}
+
+// Riders who are still online from the last test must not get the orders of this
+// one, wherever its own riders are.
+func TestLeftoverRidersComeLast(t *testing.T) {
+	t.Parallel()
+	for name, tt := range map[string]struct {
+		leftovers int
+		place     func(t *testing.T, f *fixture) uuid.UUID // the free rider of batch B
+	}{
+		"behind one who pings at the door":          {1, func(t *testing.T, f *fixture) uuid.UUID { return f.riderAt(t, 900) }},
+		"behind more than the first search returns": {60, func(t *testing.T, f *fixture) uuid.UUID { return f.riderAt(t, 900) }},
+		"beyond the first circle":                   {1, func(t *testing.T, f *fixture) uuid.UUID { return f.riderAt(t, 7000) }},
+		"who never pinged": {1, func(t *testing.T, f *fixture) uuid.UUID {
+			id := f.rider(t, 0)
+			f.seed(t, id, north(900))
+			return id
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			f := newFixture(t, Config{})
+			var old []uuid.UUID
+			for range tt.leftovers {
+				old = append(old, f.riderAt(t, 10))
+			}
+			f.batch(t, old...)
+			own, order := tt.place(t, f), f.ready(t, 0)
+			f.batch(t, own, order)
+			found, err := f.candidates(t.Context(), order, kitchen)
+			if err != nil || len(found) != 1+tt.leftovers || found[0].ID != own {
+				t.Fatalf("found %+v, %v, want %s first", found, err, own)
+			}
+
+			// Without a free rider of its own the order may take one of theirs, but only
+			// in its first minute.
+			f.exec(t, `UPDATE riders SET load = capacity WHERE id = $1`, own)
+			if found, err = f.candidates(t.Context(), order, kitchen); err != nil || len(found) != tt.leftovers {
+				t.Errorf("in the first minute: %d candidates, %v, want %d", len(found), err, tt.leftovers)
+			}
+			f.exec(t, `UPDATE orders SET ready_at = ready_at - interval '61 seconds' WHERE id = $1`, order)
+			if found, err = f.candidates(t.Context(), order, kitchen); err != nil || len(found) != 0 {
+				t.Errorf("after a minute: %d candidates, %v, want none", len(found), err)
+			}
+		})
+	}
+}
+
+// A test may create its riders in one call and its restaurants in another, and
+// real accounts have no batch. Neither may keep an order waiting.
+func TestBatchesThatStillMatch(t *testing.T) {
+	t.Parallel()
+	for name, arrange := range map[string]func(t *testing.T, f *fixture, rider, order uuid.UUID){
+		"riders and restaurants from two calls": func(t *testing.T, f *fixture, rider, order uuid.UUID) {
+			f.batch(t, rider)
+			f.batch(t, order)
+		},
+		"a rider without a batch": func(t *testing.T, f *fixture, _, order uuid.UUID) {
+			f.batch(t, order, f.rider(t, 0))
+		},
+		"a restaurant without a batch": func(t *testing.T, f *fixture, rider, _ uuid.UUID) { f.batch(t, rider) },
+	} {
+		for age, since := range map[string]time.Duration{"new": 0, "waiting for long": 10 * time.Minute} {
+			t.Run(name+", "+age, func(t *testing.T) {
+				t.Parallel()
+				f := newFixture(t, Config{})
+				near, order := f.riderAt(t, 100), f.ready(t, since)
+				arrange(t, f, near, order)
+				f.runOnce(t)
+				if got := f.offeredTo(t, order); got != near {
+					t.Errorf("offered to %s, want the rider", got)
+				}
+			})
+		}
+	}
 }
 
 // After 10 lost races in a row the list is loaded again, so the nearest rider,
@@ -344,6 +475,107 @@ func TestLongestWaitingOrderGoesFirst(t *testing.T) {
 	f.runOnce(t)
 	if f.offeredTo(t, older) != rider || f.offeredTo(t, newer) != uuid.Nil {
 		t.Error("the slot did not go to the order that waited longest")
+	}
+}
+
+// When there are more waiting orders than the workers can try in a second, the
+// oldest are due again before the others had their turn. A rider who is free then
+// helps nobody if the oldest, whom they can't serve, are always tried first.
+func TestEveryWaitingOrderGetsItsTurn(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, Config{})
+	oldest, older, newer := f.ready(t, time.Hour), f.ready(t, 10*time.Minute), f.ready(t, time.Second)
+	// The oldest was tried in the last second, and the other two were not reached.
+	f.exec(t, `UPDATE dispatch_jobs SET waiting = true,
+		run_at = (SELECT date_trunc('second', clock_timestamp())) - CASE WHEN order_id = $1 THEN interval '0' ELSE interval '1 second' END`, oldest)
+	for i, want := range []uuid.UUID{older, newer, oldest} {
+		if got, ok, err := f.Lease(t.Context()); !ok || err != nil || got != want {
+			t.Fatalf("lease %d: got %s, %t, %v, want %s", i+1, got, ok, err, want)
+		}
+	}
+}
+
+// Only an order that found nobody free goes behind the new ones, and only until
+// something else happens to it.
+func TestWhoCountsAsWaiting(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, Config{})
+	order := f.ready(t, 0)
+	assertWaiting := func(after string, want bool) {
+		t.Helper()
+		if got := scan[bool](t, f, `SELECT waiting FROM dispatch_jobs WHERE order_id = $1`, order); got != want {
+			t.Errorf("after %s: waiting is %t", after, got)
+		}
+	}
+	setWaiting := func() {
+		t.Helper()
+		f.exec(t, `UPDATE dispatch_jobs SET waiting = true WHERE order_id = $1`, order)
+	}
+	assertWaiting("READY", false)
+	f.runOnce(t)
+	assertWaiting("finding nobody", true)
+
+	f.riderAt(t, 100)
+	f.makeDue(t, order)
+	if _, ok, err := f.Lease(t.Context()); !ok || err != nil {
+		t.Fatalf("lease: %t, %v", ok, err)
+	}
+	assertWaiting("a lease", true)
+	f.makeDue(t, order)
+	f.runOnce(t)
+	assertWaiting("an offer", false)
+
+	setWaiting()
+	f.makeDue(t, order)
+	f.runOnce(t) // the offer is still open
+	assertWaiting("going back to sleep", false)
+
+	setWaiting()
+	if err := dbgen.New(f.pool).RunJobNow(t.Context(), order); err != nil {
+		t.Fatal(err)
+	}
+	assertWaiting("a decline", false)
+}
+
+// Every waiting order is tried again every second. 2,500 of them are more than 8
+// workers can do in that time, so without an order of their own the new ones
+// would never be reached.
+func TestNewOrderIsNotStarved(t *testing.T) {
+	t.Parallel()
+	const waiting = 2500
+	f := newFixture(t, Config{Workers: 8})
+	elsewhere := north(200_000) // nobody is there
+	f.exec(t, `
+		WITH placed AS (
+			INSERT INTO orders (customer_id, restaurant_id, status, payment_status, items, total, pickup_lat, pickup_lng,
+			                    drop_lat, drop_lng, idempotency_key, request_hash, ready_at)
+			SELECT customer_id, restaurant_id, 'READY', 'PAID', '[]', 100, $2, $3, 12.98, 77.6, 'waiting ' || i, '',
+			       clock_timestamp() - interval '10 minutes'
+			FROM orders, generate_series(1, $4) i WHERE id = $1
+			RETURNING id, ready_at)
+		INSERT INTO dispatch_jobs (order_id, ready_at, waiting) SELECT id, ready_at, true FROM placed`,
+		f.ready(t, time.Hour), elsewhere.Lat, elsewhere.Lng, waiting)
+
+	ctx, stop := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	go func() { f.Run(ctx); close(stopped) }()
+	defer func() { stop(); <-stopped }()
+	time.Sleep(2 * time.Second) // the workers are in the middle of them
+
+	rider := f.riderAt(t, 100)
+	// The hour-old order at this kitchen takes one of the rider's two slots.
+	order := f.ready(t, 0)
+	f.Nudge()
+	for deadline := time.Now().Add(20 * time.Second); f.offeredTo(t, order) != rider; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the new order got no offer within 20s")
+		}
+	}
+	took := scan[float64](t, f, `SELECT extract(epoch FROM f.created_at - o.ready_at)::float8
+		FROM orders o JOIN offers f ON f.order_id = o.id WHERE o.id = $1`, order)
+	t.Logf("offered after %.3fs, with %d orders waiting", took, waiting)
+	if took > 1 {
+		t.Errorf("the new order got its offer after %.3fs, want within 1s", took)
 	}
 }
 
