@@ -29,6 +29,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/platform/redis"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 	"github.com/ROKUMATE/tomato-live/internal/testkit"
+	"github.com/ROKUMATE/tomato-live/internal/track"
 )
 
 func TestMain(m *testing.M) { testkit.Main(m) }
@@ -44,6 +45,7 @@ type api struct {
 	server *httptest.Server
 	pool   *pgxpool.Pool
 	store  *riders.Store
+	hub    *track.Hub // gets nothing from Redis until a test calls Run
 	// dispatcher does nothing until a test calls RunOnce or Run.
 	dispatcher *dispatch.Dispatcher
 	auth       *auth.Service
@@ -80,21 +82,26 @@ func newAPIWith(t *testing.T, o options) *api {
 	dispatcher := dispatch.New(pool, store, dispatch.Config{
 		Workers: 8, OfferTTL: cmp.Or(o.offerTTL, 30*time.Second), Radius: 5000, MaxRadius: 8000,
 	})
-	a := &api{pool: pool, store: store, dispatcher: dispatcher, auth: accounts, tokens: tokens}
+	hub := track.NewHub(pool, store, clock.System)
+	a := &api{pool: pool, store: store, hub: hub, dispatcher: dispatcher, auth: accounts, tokens: tokens}
 	a.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.router.ServeHTTP(w, r)
 	}))
 	t.Cleanup(a.server.Close)
 
 	deps := httpapi.Deps{
-		Auth:   accounts,
-		Orders: orders.NewService(pool, !o.evalOff, dispatcher.Nudge),
+		Auth: accounts,
+		Orders: orders.NewService(pool, orders.Config{
+			EvalMode: !o.evalOff, Nudge: dispatcher.Nudge, Changed: store.OrderChanged, Live: hub.Live,
+		}),
 		Payments: payments.NewService(pool, payments.Config{
 			Secret:     webhookSecret,
 			AutoAccept: !o.manualAccept,
 			WebhookURL: a.server.URL + "/api/payments/webhook",
+			Changed:    store.OrderChanged,
 		}, clock.System),
 		Riders:       riders.NewService(pool, store, dispatcher.Nudge),
+		Track:        hub,
 		MockPayments: !o.mockPayOff,
 		Ready: []httpapi.Dependency{
 			{Name: "postgres", Ping: pool.Ping},

@@ -14,6 +14,8 @@ import (
 
 type principalKey struct{}
 
+const streamTokenParam = "access_token"
+
 // PrincipalFrom returns the caller. It is only set behind Authenticate.
 func PrincipalFrom(ctx context.Context) (Principal, bool) {
 	p, ok := ctx.Value(principalKey{}).(Principal)
@@ -34,6 +36,27 @@ func (t *Tokens) Authenticate(next http.Handler) http.Handler {
 			return
 		}
 		next.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
+	})
+}
+
+// AuthenticateStream is Authenticate for the tracking stream alone. A browser's
+// EventSource can't set headers, so without an Authorization header the token may
+// also come as ?access_token=. It is taken out of the URL, so that nothing behind
+// this can log it.
+func (t *Tokens) AuthenticateStream(next http.Handler) http.Handler {
+	next = t.Authenticate(next)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if query := r.URL.Query(); query.Has(streamTokenParam) {
+			raw := query.Get(streamTokenParam)
+			query.Del(streamTokenParam)
+			r = r.Clone(r.Context())
+			r.URL.RawQuery = query.Encode()
+			r.RequestURI = r.URL.RequestURI()
+			if r.Header.Get("Authorization") == "" && raw != "" {
+				r.Header.Set("Authorization", "Bearer "+raw)
+			}
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

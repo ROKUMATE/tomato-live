@@ -289,7 +289,7 @@ func (s *Service) create(ctx context.Context, customer uuid.UUID, key string, bo
 	if err := respond.Unmarshal(body, &in); err != nil {
 		return dbgen.Order{}, false, err
 	}
-	d, err := in.validate(s.evalMode)
+	d, err := in.validate(s.cfg.EvalMode)
 	if err != nil {
 		return dbgen.Order{}, false, err
 	}
@@ -359,7 +359,7 @@ func (s *Service) prepare(ctx context.Context, customer uuid.UUID, d draft) (dbg
 	if err != nil {
 		return none, err
 	}
-	lines, total, err := d.price(dishes, s.evalMode)
+	lines, total, err := d.price(dishes, s.cfg.EvalMode)
 	if err != nil {
 		return none, err
 	}
