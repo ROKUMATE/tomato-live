@@ -167,7 +167,7 @@ watch_site() {
     sleep 0.3
   done
 }
-longest_gap() { awk 'NR > 1 && $1 - last > gap { gap = $1 - last } { last = $1 } END { print NR < 10 ? 999 : gap + 0 }' "$work/answers"; }
+longest_gap() { awk 'NR > 1 && $1 - last > gap { gap = $1 - last } { last = $1 } END { print (NR < 10 ? 999 : gap + 0) }' "$work/answers"; }
 
 ports() {
   local port got
