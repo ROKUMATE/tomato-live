@@ -92,8 +92,9 @@ func (s *sim) watch(ctx context.Context, t *trip, token string, saw func()) (end
 	}
 	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		body, _ := io.ReadAll(io.LimitReader(res.Body, 300))
+		body, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
 		if res.StatusCode >= 500 {
+			s.api.failed(r, res.StatusCode, body, res.Header)
 			return false, false // may pass
 		}
 		s.expect(r, t.order, "", []answer{{status: res.StatusCode, body: body, tries: 1}}, http.StatusOK)
