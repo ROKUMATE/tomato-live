@@ -66,12 +66,13 @@ RETURNING *;
 -- name: ReleaseRiderSlot :exec
 UPDATE riders SET load = load - 1 WHERE id = @id;
 
--- ListRiderStops returns the orders a rider still has to deliver, in the order in
--- which we expect them to: what they carry first, and then what they accepted
--- first. So an order that is accepted later never delays an earlier one.
+-- ListRiderStops returns the orders that riders still have to deliver, for each
+-- rider in the order in which we expect them to: what they carry first, and then
+-- what they accepted first. So an order that is accepted later never delays an
+-- earlier one.
 -- name: ListRiderStops :many
-SELECT o.id, o.status, o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
+SELECT o.id, o.rider_id, o.status, o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
 FROM orders o
 LEFT JOIN offers f ON f.order_id = o.id AND f.status = 'ACCEPTED'
-WHERE o.rider_id = @rider_id AND o.status IN ('READY', 'PICKED_UP')
-ORDER BY o.picked_up_at NULLS LAST, f.responded_at, o.id;
+WHERE o.rider_id = ANY (@rider_ids::uuid[]) AND o.status IN ('READY', 'PICKED_UP')
+ORDER BY o.rider_id, o.picked_up_at NULLS LAST, f.responded_at, o.id;
