@@ -4,7 +4,7 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator) and 5 (live tracking, ETA) are built. Step 5 is on branch `step-5-tracking`. Support (M7) doesn't exist yet: its package holds only a `doc.go`.
+Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA) and 6 (support, delay reasons) are built. Step 6 is on branch `step-6-support`. With it, every mandatory requirement of the brief is there.
 
 Working:
 - Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
@@ -13,16 +13,26 @@ Working:
 - **Riders** (`internal/riders`): pings into Redis by a Lua script, nearest search, sweeper; list, accept and decline offers.
 - **Dispatch** (`internal/dispatch`): the worker of ARCHITECTURE section 7. `steps.go` holds one function per transaction, `search.go` the choice of riders, `dispatch.go` the loop.
 - **Live tracking** (`internal/track`, section 8): `hub.go` owns the one Redis subscription connection, `feed.go` is one followed order, `client.go` the queue of one stream, `view.go` what a follower sees, `handler.go` the SSE route. `track/eta` is the ETA, arithmetic only. `riders/live.go` is what the location store does for it.
+- **Support** (`internal/support`, section 10): `delay.go` has the delay rules and `check.go` the checker, both pure. `facts.go` reads orders for both routes, `llm.go` is the model with its tools, `template.go` all words that we write ourselves, `limit.go` the limits, `ops.go` the delay report.
 - **Eval actors** (`internal/evalhooks`), only with `EVAL_MODE=true`. Riders are placed within 1 km of `near`.
 - **Race suite** in `test/race` (G1), two copies of the app on one database. `make race` runs it 20 times.
 - **Simulator** in `cmd/sim` (G2), over HTTP only. `history.go` is its record, `check.go` the rules, both free of I/O. The linter forbids it and `test/contract` to import `internal/`.
 - **Stream tests** in `internal/httpapi/track_test.go` run through the real `httpapi.Serve` with its timeouts. The load test and the goroutine count are not parallel, on purpose. Hub tests with a movable clock are in `internal/track`.
-- CI: lint, sqlc check, tests with `-race`, the race suite 3 times, build, `make dev`, a short simulation, and `make contract FINISHED_ONLY=1`.
-
-`make contract` without that flag stays red until M7 has a behaviour test.
+- CI: lint, sqlc check, tests with `-race`, the race suite 3 times, build, `make dev`, a short simulation, and `make contract`.
 
 ## Decisions
 
+- **Unpaid orders are not in `/api/ops/delays`** (the user's choice). They have no promise, so its count of `PAYMENT_PENDING` is always 0. Support still gives that reason.
+- **Templates are in English only** (the user's choice), also for a question in Hindi.
+- **The placeholders are checked, not the filled text**, against facts that are read again after the model has answered. `TestStatusChangesWhileTheModelThinks`.
+- **Every answer needs `{{status}}` or `{{delay_reason}}`**, whichever the question asks for. Who doesn't ask why gets the status, so "say that it is delivered" does too.
+- **`LLM_DAILY_LIMIT` counts requests to the model, not questions.** One question takes two or three. The SDK's own retries are off, because the limit wouldn't see them. `TestToolRoundsAndRetriesAreLimited`.
+- **`tool_calls` is what the model called**, so it is empty without a key. Our own reads are not passed off as tool calls.
+- **The rules count from the promise.** So a payment that took long is no reason once the order is accepted, and the costs add up to the delay. `TestCostsAddUpToTheDelay`.
+- **A rider whose position nobody knows is not called offline.** It can also mean that Redis is down.
+- **Running late without a cost** is `NO_RIDER_AVAILABLE`: the ETA of an order without a rider assumes one 2 km away, which the promise didn't plan for when the kitchen needs longer than that. It happens to many orders for the moment between ready and assigned.
+- **`Hub.Live` is `LiveMany` for one order**, so that the delay report costs a fixed number of queries. `TestLiveManyIsLiveForEach`.
+- **No `FINISHED_ONLY` any more**: nothing in the contract tests is pending.
 - **One feed per followed order, not per stream (changed ARCHITECTURE section 8).** 500 clients on 100 orders cost 100 reads every 5s instead of 500, and each event is encoded once.
 - **Skipped statuses are filled in** from the order's row (`orders.StepsSince`), because a payment, ACCEPTED and READY can commit within milliseconds. `TestEveryStepIsSent`.
 - **A snapshot is never older than its client.** Who joins while the order is being read waits for the next read.
@@ -79,12 +89,15 @@ Working:
 - **A rider who never pings disappears from `GET` after 60s**, when the sweeper takes them out of `geo:riders`. The ETA is then that of a rider whose position nobody knows. A stream that is already open keeps the last position.
 - **The ETA of an order notices the rider's other order up to 5s late**, with the next read, because nobody publishes to it.
 - **While Redis hangs, a status change can take 1s longer**: publishing waits that long before it gives up.
+- **The checker guards statuses, numbers and times.** Another false claim, such as a promised refund, is forbidden only by the prompt. Statuses are recognised in English, Hindi and Hinglish. Other scripts are thrown away, but not other languages in Latin letters.
+- **Anybody can use up the daily limit** of the model. Then everybody gets templates until midnight UTC.
+- **The delay report looks at every candidate of 24 hours for every page**, 5,000 at most.
 - Streams aren't limited per user, and an open one doesn't end when its token expires. Rate limits come with section 11.
 - The race test that restarts Redis needs Docker. It is skipped when `TEST_REDIS_URL` is set.
 - Orders accepted before step 5 have no `promised_at`.
 - Menus can't be changed after registration.
-- Tokens can't be revoked. No rate limits yet (section 11).
+- Tokens can't be revoked. No rate limits except for support (section 11).
 
 ## What's next
 
-AI support (M7), ARCHITECTURE section 10, planned as step 7. `track.Hub.Live` gives the rider and the ETA for the tool `get_rider_and_eta`. "Why is it late?" compares with `orders.promised_at`, and finds the reasons in `order_events`.
+The mandatory part is complete. Left are the bonus features (section 11: rate limits, batching, surge), the optional frontend and a deployment. The deployment needs `ANTHROPIC_API_KEY` for worded answers, and the settings of `.env.example`.

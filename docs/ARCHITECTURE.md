@@ -280,20 +280,41 @@ Test vector, secret `whsec_aiopen_r2_test`, `t=1700000000`, body `{"id":"evt_1"}
 
 ## 10. AI support
 
-`POST /api/support/ask {"question", "order_id"?}` (accept `message` as an alias). No order id: use the caller's most recent order.
+`POST /api/support/ask {"question", "order_id"?}` (aliases `message` and `orderId`). No order id: use the caller's most recent order, and if they have none, say so kindly with a 200. Someone else's or an unknown order id: 404.
 
-- Tools: `get_order`, `get_timeline`, `get_rider_and_eta`, `get_delay_reason`. The caller's id comes from the JWT, **never from the model**, so a prompt injection can't read another customer's order.
-- Response: `{"answer", "facts": {"status","eta_seconds","delay_reason"}, "tool_calls": [...], "source": "llm"|"template"}`. `facts` is filled by our code, not the model.
-- **Checker:** if the answer names a status or minutes that don't match `facts`, throw it away and use a template written from the same facts. Same on timeout (8s), provider error or missing API key. So the endpoint always works and can't invent a status.
-- Someone else's or unknown order id: 404.
+**The model words the answer, our code states the facts.** The model writes placeholders, `{{status}}`, `{{eta}}` and `{{delay_reason}}`, and our code fills them in after checking the text. Response:
 
-**Delay reasons are rules, not LLM**, computed from `order_events`: `PAYMENT_PENDING`, `RESTAURANT_SLOW`, `NO_RIDER_AVAILABLE`, `RIDERS_NOT_RESPONDING`, `RIDER_OFFLINE`, `RIDER_SLOW`, `ON_TIME`. Each comes with its evidence ("ready 14:02, first offer 14:09, no free rider in range"). `GET /api/ops/delays` lists late orders and counts per reason for admins.
+```json
+{"answer": "…", "facts": {"order_id", "status", "eta_seconds", "promised_at", "late", "delay_reason"}, "tool_calls": ["get_order"], "source": "llm"}
+```
+
+- **Tools:** `get_order`, `get_timeline`, `get_rider_and_eta`, `get_delay_reason`. Their only parameter is an optional `order_id`. The caller comes from the JWT and is never a parameter, and every tool checks access again, so a prompt injection can't read another customer's order. Their results hold no names, dish names, ids or coordinates, so a restaurant can't speak to the model through its menu.
+- **Checker** (`check.go`). It throws a text away that has a number or a unit of time outside the placeholders, an unknown placeholder, or a word for a status that isn't the real one, in English, Hindi and Hinglish. The same goes for the real status next to "not" or "will be", and for an answer to "where?" without `{{status}}` or to "why?" without `{{delay_reason}}`. It is strict on purpose: a wrong rejection costs only a nicer sentence.
+- **The facts are read again after the model has answered**, and the text is checked against those. The order may have moved on in the meantime.
+- **Template.** After a rejected text, a timeout (8s for everything), a provider error, more than 4 rounds of tool calls, a reached limit, or without an API key, an English text made from the same facts takes over. Still a 200, with `source: "template"`.
+- **Cost.** 20 questions per user in any 60 seconds, then 429 with `Retry-After`. `LLM_DAILY_LIMIT` (500) counts the requests to the model per UTC day, before they are sent, and there are no retries that it wouldn't see. The counts are in Redis. Without Redis nobody can count, so templates answer. A question has at most 500 characters, and a reply of the model 1,024 tokens.
+- **Logs** never hold the question, the model's text or the API key. The provider's errors may quote the question, so only their HTTP status is logged.
+
+**Delay reasons are rules, not LLM** (`delay.go`, a pure function). They follow the promise of section 8: whatever took longer than it had planned is a cost. No minute counts twice, so the costs add up to the delay plus the 5 minutes of slack. The main reason is the largest cost, and `ON_TIME` if the order is neither late nor running late.
+
+| Reason | What it cost |
+|---|---|
+| `PAYMENT_PENDING` | From placed until paid. Only until the order is accepted, because the promise starts then |
+| `RESTAURANT_SLOW` | From accepted to ready, less the prep time. Also a paid order that the restaurant has not accepted |
+| `NO_RIDER_AVAILABLE` | From ready until a rider took it, less the time in which an offer was open |
+| `RIDERS_NOT_RESPONDING` | The time in which offers were open that ran out or were declined |
+| `RIDER_OFFLINE` | Since the rider's last ping, once that is more than `OFFLINE_AFTER` ago |
+| `RIDER_SLOW` | From assigned to delivered (or to the ETA), less the handoff, the ride that was planned, and the time offline |
+
+Each comes with its evidence ("ready at 14:02, first offer at 14:09, no free rider nearby", in UTC). An order whose food is just ready can be running late although nothing has cost time yet, because its ETA counts the way of a rider who has yet to be found. That is `NO_RIDER_AVAILABLE` too.
+
+`GET /api/ops/delays`, for admins: the late and running-late orders of the last 24 hours, paginated, with counts per main reason over all pages. An unpaid order has no promise, so it is never there.
 
 ## 11. Bonus features
 
 Each one is behind an env flag, so it can be turned off if it disturbs the main flow.
 
-1. **Rate limiting:** Redis token bucket per token subject (login by IP). Orders 600/min, pings 60/min, support 20/min. 429 with `Retry-After`. The order limit is high because the judges' 300 orders may come from one customer.
+1. **Rate limiting:** Redis token bucket per token subject (login by IP). Orders 600/min, pings 60/min. 429 with `Retry-After`. (Support has its own limit already, section 10.) The order limit is high because the judges' 300 orders may come from one customer.
 2. **Batching:** if a rider already assigned to an order from the **same restaurant**, not yet picked up, has a free slot and the two drops are within 1.5 km, offer them the second order, provided they are at most 500 m further away than the nearest rider. The 500 m cap keeps "nearest" tests passing.
 3. **Surge:** per ~1 km cell, demand = READY orders without a rider, supply = free slots. When demand/supply > 1.5, start at the wider radius and offer to riders about to finish nearby. Show the ratio on the ops map.
 
