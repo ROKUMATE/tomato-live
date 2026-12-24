@@ -135,6 +135,7 @@ func (r iteratorForCopyUsers) Values() ([]interface{}, error) {
 		r.rows[0].ID,
 		r.rows[0].Role,
 		r.rows[0].Name,
+		r.rows[0].EvalBatch,
 	}, nil
 }
 
@@ -144,5 +145,5 @@ func (r iteratorForCopyUsers) Err() error {
 
 // Bulk inserts for /api/eval/actors.
 func (q *Queries) CopyUsers(ctx context.Context, arg []CopyUsersParams) (int64, error) {
-	return q.db.CopyFrom(ctx, []string{"users"}, []string{"id", "role", "name"}, &iteratorForCopyUsers{rows: arg})
+	return q.db.CopyFrom(ctx, []string{"users"}, []string{"id", "role", "name", "eval_batch"}, &iteratorForCopyUsers{rows: arg})
 }

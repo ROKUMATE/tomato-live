@@ -47,14 +47,29 @@ SELECT EXISTS (SELECT 1 FROM offers WHERE order_id = @order_id AND status IN ('P
 
 -- FreeRiders keeps the riders who have room. Somebody who declined this order or
 -- let it time out is left out for a while, and marked as refused after that.
+--
+-- A stranger comes from another call to /api/eval/actors than the order's
+-- restaurant. Strangers are left out too, unless the order became READY less than
+-- a minute ago or its own batch has no riders at all. Accounts without a batch,
+-- so all real ones, are never strangers.
 -- name: FreeRiders :many
-SELECT r.id, EXISTS (SELECT 1 FROM offers f WHERE f.order_id = @order_id AND f.rider_id = r.id) AS refused
-FROM riders r
-WHERE r.id = ANY (@rider_ids::uuid[])
+SELECT r.id,
+       EXISTS (SELECT 1 FROM offers f WHERE f.order_id = o.id AND f.rider_id = r.id) AS refused,
+       COALESCE(rider.eval_batch <> restaurant.eval_batch, false)::bool AS stranger
+FROM orders o
+JOIN users restaurant ON restaurant.id = o.restaurant_id
+JOIN riders r ON r.id = ANY (@rider_ids::uuid[])
+JOIN users rider ON rider.id = r.id
+WHERE o.id = @order_id
   AND r.load < r.capacity
+  AND (COALESCE(rider.eval_batch = restaurant.eval_batch, true)
+       OR o.ready_at > clock_timestamp() - interval '60 seconds'
+       OR NOT EXISTS (
+           SELECT 1 FROM users mate
+           WHERE mate.eval_batch = restaurant.eval_batch AND mate.role = 'rider'))
   AND NOT EXISTS (
       SELECT 1 FROM offers f
-      WHERE f.order_id = @order_id AND f.rider_id = r.id
+      WHERE f.order_id = o.id AND f.rider_id = r.id
         AND COALESCE(f.responded_at, f.expires_at) > clock_timestamp() - make_interval(secs => @reoffer_seconds::float8));
 
 -- ReserveSlot returns 0 when the rider is full. Postgres checks the condition

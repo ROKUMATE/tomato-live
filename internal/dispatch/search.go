@@ -27,13 +27,17 @@ var errBlind = errors.New("can't see the riders")
 // candidate is a rider who had room a moment ago.
 type candidate struct {
 	riders.Nearby
-	refused bool // declined this order, or let it time out
+	refused  bool // declined this order, or let it time out
+	stranger bool // from another test run than the restaurant
 }
 
-// rank puts riders who refused this order last, and riders who never pinged
-// after those who did.
+// rank puts the riders of other test runs last. Within a run, those who refused
+// this order come last, and riders who never pinged after those who did.
 func (c candidate) rank() int {
 	rank := 0
+	if c.stranger {
+		rank += 4
+	}
 	if c.refused {
 		rank += 2
 	}
@@ -48,8 +52,9 @@ func (c candidate) rank() int {
 //
 // The nearest 50 are not always enough. They can all be full, or all be seeded
 // while a rider who really pinged is just behind them. So it doubles the count
-// until it sees a rider of the best rank or has seen the whole circle, and uses
-// the larger circle only when nobody in the first can take the order.
+// until it sees a rider of the best rank or has seen the whole circle. It uses the
+// larger circle only when the first has nobody but riders who refused the order or
+// belong to another test run.
 func (d *Dispatcher) candidates(ctx context.Context, orderID uuid.UUID, pickup geo.Point) ([]candidate, error) {
 	radius, count := d.cfg.Radius, firstCount
 	for round := 1; ; round++ {
@@ -61,7 +66,7 @@ func (d *Dispatcher) candidates(ctx context.Context, orderID uuid.UUID, pickup g
 		if err != nil {
 			return nil, err
 		}
-		fresh := len(found) > 0 && !found[0].refused // sorted, so the first tells
+		fresh := len(found) > 0 && !found[0].refused && !found[0].stranger // sorted, so the first tells
 		widest := radius >= d.cfg.MaxRadius
 		switch {
 		case len(found) > 0 && found[0].rank() == 0:
@@ -92,14 +97,14 @@ func (d *Dispatcher) withRoom(ctx context.Context, orderID uuid.UUID, nearby []r
 	if err != nil {
 		return nil, fmt.Errorf("find free riders: %w", err)
 	}
-	refused := make(map[uuid.UUID]bool, len(rows))
+	free := make(map[uuid.UUID]dbgen.FreeRidersRow, len(rows))
 	for _, row := range rows {
-		refused[row.ID] = row.Refused
+		free[row.ID] = row
 	}
 	var out []candidate
 	for _, r := range nearby {
-		if refusedBefore, free := refused[r.ID]; free {
-			out = append(out, candidate{Nearby: r, refused: refusedBefore})
+		if row, ok := free[r.ID]; ok {
+			out = append(out, candidate{Nearby: r, refused: row.Refused, stranger: row.Stranger})
 		}
 	}
 	slices.SortStableFunc(out, func(a, b candidate) int { return cmp.Compare(a.rank(), b.rank()) })
