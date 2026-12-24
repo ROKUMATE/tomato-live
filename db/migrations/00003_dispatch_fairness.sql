@@ -4,7 +4,7 @@
 -- before these, or thousands of waiting ones would keep every worker busy.
 ALTER TABLE dispatch_jobs ADD COLUMN waiting boolean NOT NULL DEFAULT false;
 DROP INDEX dispatch_jobs_by_ready_at;
-CREATE INDEX dispatch_jobs_in_order ON dispatch_jobs (waiting, ready_at);
+CREATE INDEX dispatch_jobs_in_order ON dispatch_jobs (waiting, (CASE WHEN waiting THEN run_at END), ready_at);
 
 -- Which call to /api/eval/actors created the user. Dispatch keeps the test runs
 -- apart with it. NULL for every real account.

@@ -245,7 +245,7 @@ UPDATE dispatch_jobs SET run_at = clock_timestamp() + make_interval(secs => $1::
 WHERE order_id = (
     SELECT order_id FROM dispatch_jobs
     WHERE run_at <= clock_timestamp()
-    ORDER BY waiting, ready_at
+    ORDER BY waiting, CASE WHEN waiting THEN run_at END, ready_at
     LIMIT 1
     FOR UPDATE SKIP LOCKED)
 RETURNING order_id
@@ -255,7 +255,9 @@ RETURNING order_id
 // else here but LeaseJob, and touch at most one rider per transaction.
 // LeaseJob takes a due order, and hides it from the other workers for a while. If
 // this worker dies, the lease runs out. Orders that found nobody free on their
-// last try come after all others. Within each group the oldest goes first.
+// last try come after all others. Within each group the oldest goes first, but a
+// waiting order that has been due for longer goes before it. Otherwise the oldest,
+// due again every second, would keep the workers from ever reaching the rest.
 func (q *Queries) LeaseJob(ctx context.Context, leaseSeconds float64) (uuid.UUID, error) {
 	row := q.db.QueryRow(ctx, leaseJob, leaseSeconds)
 	var order_id uuid.UUID
