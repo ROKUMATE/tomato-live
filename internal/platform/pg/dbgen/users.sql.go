@@ -111,6 +111,17 @@ func (q *Queries) GetCustomer(ctx context.Context, id uuid.UUID) (Customer, erro
 	return i, err
 }
 
+const getPrepMinutes = `-- name: GetPrepMinutes :one
+SELECT prep_minutes FROM restaurants WHERE id = $1
+`
+
+func (q *Queries) GetPrepMinutes(ctx context.Context, id uuid.UUID) (int32, error) {
+	row := q.db.QueryRow(ctx, getPrepMinutes, id)
+	var prep_minutes int32
+	err := row.Scan(&prep_minutes)
+	return prep_minutes, err
+}
+
 const getRestaurant = `-- name: GetRestaurant :one
 SELECT id, lat, lng, prep_minutes, menu FROM restaurants WHERE id = $1
 `

@@ -3,6 +3,7 @@ package main
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"slices"
 	"time"
 )
@@ -45,6 +46,10 @@ func check(h *history) []violation {
 		if v, broken := checkCapacity(h, rider, byRider[rider]); broken {
 			out = append(out, v)
 		}
+	}
+	for _, t := range h.trips {
+		out = append(out, checkStatuses(t, h.orders[t.order], winners[t.order])...)
+		out = append(out, checkLocations(h, t, winners[t.order])...)
 	}
 	return append(out, h.mistakes...)
 }
@@ -105,6 +110,141 @@ func checkCapacity(h *history, rider string, wins []*offer) (violation, bool) {
 		rule: "over_capacity", orders: most, riders: []string{rider},
 		detail: fmt.Sprintf("a rider held %d orders at once, with capacity %d", len(most), capacity),
 	}, true
+}
+
+// path is what a customer sees of an order that goes well, in this order. The
+// status does not change when a rider is assigned.
+var path = []string{"PLACED", "ACCEPTED", "READY", riderAssigned, "PICKED_UP", "DELIVERED"}
+
+const riderAssigned = "rider_assigned"
+
+// checkStatuses checks that every status came once, in order, and that the stream
+// ended with the last one.
+func checkStatuses(t *trip, o *order, wins []*offer) (out []violation) {
+	broken := func(rule, format string, args ...any) {
+		out = append(out, violation{rule: rule, orders: []string{t.order}, detail: fmt.Sprintf(format, args...)})
+	}
+	if t.joined == 0 {
+		broken("no_stream", "the customer could not follow the order")
+		return out
+	}
+	last := -1
+	for i, e := range t.events {
+		switch e.kind {
+		case "snapshot": // where the customer starts, also after the network failed
+			if at := slices.Index(path, e.status); at >= last {
+				last = at
+			} else if path[last] != riderAssigned || e.status != "READY" {
+				broken("status_out_of_order", "event %d is a snapshot with %s after %s", i+1, e.status, path[last])
+			}
+			if e.rider != "" && e.status == "READY" {
+				last = slices.Index(path, riderAssigned)
+			}
+		case "status", riderAssigned:
+			step := e.status
+			if e.kind == riderAssigned {
+				step = riderAssigned
+				if len(wins) == 1 && e.rider != wins[0].rider {
+					broken("wrong_rider", "the customer was told of rider %s, but rider %s accepted", e.rider, wins[0].rider)
+				}
+			}
+			switch at := slices.Index(path, step); {
+			case at <= last:
+				broken("status_out_of_order", "event %d is %s after %s", i+1, step, path[last])
+			case at > last+1:
+				broken("missed_status", "%s was followed by %s, without %v", path[max(last, 0)], step, path[last+1:at])
+				last = at
+			default:
+				last = at
+			}
+		default: // a location or an ETA carries the status as well
+			if last >= 0 && slices.Index(path, e.status) != slices.Index(path, statusOf(path[last])) {
+				broken("status_out_of_order", "event %d is a %s with %s after %s", i+1, e.kind, e.status, path[last])
+			}
+		}
+	}
+	delivered := last == len(path)-1
+	switch {
+	case t.ended > 0 && !delivered:
+		broken("stream_ended_early", "the server closed the stream after %s", path[max(last, 0)])
+	case o != nil && o.closed > 0 && !delivered:
+		broken("missed_status", "the order was delivered, but the customer saw only %s", path[max(last, 0)])
+	case delivered && t.ended == 0:
+		broken("stream_not_ended", "the order was delivered, but the server left the stream open")
+	}
+	return out
+}
+
+func statusOf(step string) string {
+	if step == riderAssigned {
+		return "READY"
+	}
+	return step
+}
+
+// locationWithin is how long after a ping the customer must have seen the rider
+// move: one ping interval.
+const locationWithin = 5 * time.Second
+
+// checkLocations finds pings of a moving rider that no location event followed. A
+// server may skip an old position for a slow client, so any later one will do.
+func checkLocations(h *history, t *trip, wins []*offer) []violation {
+	if len(wins) != 1 || t.joined == 0 || len(t.gaps) > 0 {
+		return nil
+	}
+	ended := h.orders[t.order].ended
+	missed, total := 0, 0
+	for _, p := range h.pings {
+		if p.rider != wins[0].rider || !p.moved || p.sent < wins[0].accepted || ended == 0 || p.sent+locationWithin > ended {
+			continue
+		}
+		total++
+		if !slices.ContainsFunc(t.events, func(e sighting) bool {
+			return e.kind == "location" && e.at >= p.sent && e.at <= p.sent+locationWithin
+		}) {
+			missed++
+		}
+	}
+	if missed == 0 {
+		return nil
+	}
+	return []violation{{
+		rule: "no_location", orders: []string{t.order}, riders: []string{wins[0].rider},
+		detail: fmt.Sprintf("after %d of %d pings of the moving rider, no location event came within %v", missed, total, locationWithin),
+	}}
+}
+
+// pingToEvent returns how long it took from each ping until a customer saw that
+// place, for every follower who did. When a rider is assigned, the customer sees
+// where they were at their last ping. That one was sent before the customer could
+// see it, so it says nothing about speed.
+func (h *history) pingToEvent() (took []time.Duration) {
+	const same = 1e-7 // degrees, a centimetre
+	byRider := map[string][]ping{}
+	for _, p := range h.pings {
+		if p.moved {
+			byRider[p.rider] = append(byRider[p.rider], p)
+		}
+	}
+	for _, t := range h.trips {
+		seen := map[moment]bool{} // a rider who stands still is seen there again
+		known := slices.IndexFunc(t.events, func(e sighting) bool { return e.rider != "" })
+		for _, e := range t.events {
+			if e.kind != "location" {
+				continue
+			}
+			for _, p := range byRider[e.rider] {
+				if math.Abs(p.at.Lat-e.place.Lat) < same && math.Abs(p.at.Lng-e.place.Lng) < same && p.sent >= t.events[known].at && e.at >= p.sent {
+					if !seen[p.sent] {
+						seen[p.sent] = true
+						took = append(took, e.at-p.sent)
+					}
+					break
+				}
+			}
+		}
+	}
+	return took
 }
 
 // freeWindow is how long a rider must have had room for an order to count as one

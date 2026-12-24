@@ -4,7 +4,7 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch) and 4 (two queue fixes, simulator) are built. Step 4 is on branch `step-4-simulator`. Tracking (M5) and support (M7) don't exist yet: those packages hold only a `doc.go`.
+Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator) and 5 (live tracking, ETA) are built. Step 5 is on branch `step-5-tracking`. Support (M7) doesn't exist yet: its package holds only a `doc.go`.
 
 Working:
 - Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
@@ -12,15 +12,29 @@ Working:
 - **Payments** (`internal/payments`): signed webhook, and a mock provider that calls it over HTTP.
 - **Riders** (`internal/riders`): pings into Redis by a Lua script, nearest search, sweeper; list, accept and decline offers.
 - **Dispatch** (`internal/dispatch`): the worker of ARCHITECTURE section 7. `steps.go` holds one function per transaction, `search.go` the choice of riders, `dispatch.go` the loop.
+- **Live tracking** (`internal/track`, section 8): `hub.go` owns the one Redis subscription connection, `feed.go` is one followed order, `client.go` the queue of one stream, `view.go` what a follower sees, `handler.go` the SSE route. `track/eta` is the ETA, arithmetic only. `riders/live.go` is what the location store does for it.
 - **Eval actors** (`internal/evalhooks`), only with `EVAL_MODE=true`. Riders are placed within 1 km of `near`.
 - **Race suite** in `test/race` (G1), two copies of the app on one database. `make race` runs it 20 times.
 - **Simulator** in `cmd/sim` (G2), over HTTP only. `history.go` is its record, `check.go` the rules, both free of I/O. The linter forbids it and `test/contract` to import `internal/`.
+- **Stream tests** in `internal/httpapi/track_test.go` run through the real `httpapi.Serve` with its timeouts. The load test and the goroutine count are not parallel, on purpose. Hub tests with a movable clock are in `internal/track`.
 - CI: lint, sqlc check, tests with `-race`, the race suite 3 times, build, `make dev`, a short simulation, and `make contract FINISHED_ONLY=1`.
 
-`make contract` without that flag stays red until M5 and M7 have behaviour tests.
+`make contract` without that flag stays red until M7 has a behaviour test.
 
 ## Decisions
 
+- **One feed per followed order, not per stream (changed ARCHITECTURE section 8).** 500 clients on 100 orders cost 100 reads every 5s instead of 500, and each event is encoded once.
+- **Skipped statuses are filled in** from the order's row (`orders.StepsSince`), because a payment, ACCEPTED and READY can commit within milliseconds. `TestEveryStepIsSent`.
+- **A snapshot is never older than its client.** Who joins while the order is being read waits for the next read.
+- **A ping is recognised by its time and its place.** The same one arrives twice, rounded differently by the channel and the hash. The time alone would drop the second of two pings in one millisecond. `TestTwoPingsInOneMillisecond`.
+- **A failed Redis subscription is repeated after a second.** go-redis connects again inside the failing call, before it has noted the new channels, so it would never subscribe to them. `TestSubscriptionThatFailsIsRepeated`.
+- **Each write to a stream has 10s, and 1s during a shutdown.** The server's timeouts are off for the route, so a client that stops reading would hold a goroutine for ever and hold up the shutdown. `TestClientWhoNeverReadsIsCut`.
+- **A finished order shows its rider without a position**, or a customer could follow the rider to the next one's home.
+- **An offer that is made is not published**, since customers can't see it. Declined and expired ones are.
+- **Order of two orders on one rider:** what they carry first, then what they accepted first (`offers.responded_at`). So a new order never delays an earlier one. Riders may do it differently, and then the ETA corrects itself.
+- **`eta` is in its own package**, because `orders` needs it for `promised_at` and `track` imports `orders`.
+- **"No jump over 30%"** is tested on the plain change while the ETA is above 30s. Below that, 5 seconds going by are already more than 30%, so the change is measured against what the ETA before had predicted.
+- **Simulator, followers:** a connection that the network cuts is opened again and only counted. A stream that the server ends early is a violation.
 - **New orders go before waiting ones** (`dispatch_jobs.waiting`, section 7; the user's choice). With 2,500 waiting orders and 8 workers a new one is offered within about 0.02s. Before, it got no offer within 20s. `TestNewOrderIsNotStarved`.
 - **Waiting orders take turns** (`LeaseJob`, section 7). Among them the one that has been due for longest goes first, and the longest-waiting one only within the same second. With `ready_at` alone, 600 leftovers of an earlier run at the same place kept 8 workers so busy that an order that had waited once was never tried again, although a rider of its own batch was free. `TestEveryWaitingOrderGetsItsTurn`.
 - **Every call to `/api/eval/actors` is a batch** (`users.eval_batch`, section 6; the user's choice). It outranks refused and seeded, and riders of another batch count as a last resort for the 5 km circle too, so the search looks up to 8 km for a rider of the order's own batch first. `TestLeftoverRidersComeLast`, `TestLeftoverOrdersLeaveTheNextTestAlone`, `TestBatchesThatStillMatch`.
@@ -42,7 +56,7 @@ Working:
 - **The search goes on past 50 riders while it sees only seeded ones** (section 6). `TestCandidatesBehindACrowd`.
 - **Seeded beats refused:** a rider who declined or missed this order ranks after a seeded rider who has not had it. Section 7 says to skip them while anyone else is available.
 - **`no_rider_available` once per waiting spell** is decided by a query, from the last offer's time. No extra column.
-- **`rider:{id}` has no hash until the first real ping.** M5 must handle an assigned rider without one: seeded riders can accept without ever pinging.
+- **`rider:{id}` has no hash until the first real ping.** Seeded riders can accept without ever pinging. Their position then comes from `geo:riders`, marked `stale`.
 - **Pings need the role rider or admin**, not only the right id, or a customer could appear on the map under their own id.
 - **Postgres ends transactions idle for 10s** (`pg.Connect`), so a host that vanishes can't hold an order's lock.
 - **Every Redis call has a time limit** (`ContextTimeoutEnabled` in `platform/redis`). Without it, a Redis that hangs held `/api/eval/actors` for over 40s.
@@ -62,13 +76,15 @@ Working:
 - **Batches can't help when riders and restaurants come from separate calls.** Such an order has no riders of its own, so everybody nearby will do, leftovers included.
 - **In a lasting shortage new orders win.** They are tried at once and go first, so an old order can wait until the stream of new ones thins out.
 - **Many workers at one hotspot lose many races.** They all pick the nearest free rider, one transaction each, and queue on that rider's row. On one slow CPU with `-race`, slow ticks tried 8 full riders on average and 23 at most, and took up to 5s. It is safe, and an order whose tick runs out of time is tried again when its lease ends. Reloading the free riders after 1 lost race instead of 10 was tried and did not help.
-- Nothing is published to Redis when an order changes. M5 needs `order:{id}`, after the commit.
+- **A rider who never pings disappears from `GET` after 60s**, when the sweeper takes them out of `geo:riders`. The ETA is then that of a rider whose position nobody knows. A stream that is already open keeps the last position.
+- **The ETA of an order notices the rider's other order up to 5s late**, with the next read, because nobody publishes to it.
+- **While Redis hangs, a status change can take 1s longer**: publishing waits that long before it gives up.
+- Streams aren't limited per user, and an open one doesn't end when its token expires. Rate limits come with section 11.
 - The race test that restarts Redis needs Docker. It is skipped when `TEST_REDIS_URL` is set.
-- `promised_at` is never set. The ETA step needs to decide it, and "why is it late?" depends on it.
+- Orders accepted before step 5 have no `promised_at`.
 - Menus can't be changed after registration.
 - Tokens can't be revoked. No rate limits yet (section 11).
-- The server has a 30s write timeout. The SSE route must clear it with `http.NewResponseController(w).SetWriteDeadline(time.Time{})`.
 
 ## What's next
 
-Step 5: live tracking and ETA (M5), ARCHITECTURE section 8. Publish `order:{id}` after the commit of every transition, assignment, expiry and cancellation. `rider:{id}:loc` is already published by every ping, and the channel carries the store's key prefix. The simulator could then subscribe to a few orders as their customers do.
+AI support (M7), ARCHITECTURE section 10, planned as step 7. `track.Hub.Live` gives the rider and the ETA for the tool `get_rider_and_eta`. "Why is it late?" compares with `orders.promised_at`, and finds the reasons in `order_events`.

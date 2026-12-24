@@ -27,6 +27,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg"
 	"github.com/ROKUMATE/tomato-live/internal/platform/redis"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
+	"github.com/ROKUMATE/tomato-live/internal/track"
 )
 
 const usage = "usage: tomato serve | tomato migrate [up|down|status]"
@@ -91,6 +92,8 @@ func serve(ctx context.Context) error {
 		Radius: cfg.DispatchRadius, MaxRadius: cfg.DispatchMaxRadius,
 	})
 	background.Go(func() { dispatcher.Run(ctx) })
+	hub := track.NewHub(pool, locations, clock.System)
+	background.Go(func() { hub.Run(ctx) })
 
 	// Listen first: the mock payment provider needs our own address.
 	ln, err := (&net.ListenConfig{}).Listen(ctx, "tcp", cfg.HTTPAddr)
@@ -98,14 +101,18 @@ func serve(ctx context.Context) error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	deps := httpapi.Deps{
-		Auth:   accounts,
-		Orders: orders.NewService(pool, cfg.EvalMode, dispatcher.Nudge),
+		Auth: accounts,
+		Orders: orders.NewService(pool, orders.Config{
+			EvalMode: cfg.EvalMode, Nudge: dispatcher.Nudge, Changed: locations.OrderChanged, Live: hub.Live,
+		}),
 		Payments: payments.NewService(pool, payments.Config{
 			Secret:     cfg.WebhookSecret,
 			AutoAccept: cfg.AutoAcceptOnPayment,
 			WebhookURL: localURL(ln) + "/api/payments/webhook",
+			Changed:    locations.OrderChanged,
 		}, clock.System),
 		Riders:       riders.NewService(pool, locations, dispatcher.Nudge),
+		Track:        hub,
 		MockPayments: cfg.MockPayments,
 		Ready: []httpapi.Dependency{
 			{Name: "postgres", Ping: pool.Ping},

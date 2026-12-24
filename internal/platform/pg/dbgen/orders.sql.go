@@ -254,6 +254,53 @@ func (q *Queries) ListOrders(ctx context.Context, arg ListOrdersParams) ([]Order
 	return items, nil
 }
 
+const listRiderStops = `-- name: ListRiderStops :many
+SELECT o.id, o.status, o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
+FROM orders o
+LEFT JOIN offers f ON f.order_id = o.id AND f.status = 'ACCEPTED'
+WHERE o.rider_id = $1 AND o.status IN ('READY', 'PICKED_UP')
+ORDER BY o.picked_up_at NULLS LAST, f.responded_at, o.id
+`
+
+type ListRiderStopsRow struct {
+	ID        uuid.UUID
+	Status    string
+	PickupLat float64
+	PickupLng float64
+	DropLat   float64
+	DropLng   float64
+}
+
+// ListRiderStops returns the orders a rider still has to deliver, in the order in
+// which we expect them to: what they carry first, and then what they accepted
+// first. So an order that is accepted later never delays an earlier one.
+func (q *Queries) ListRiderStops(ctx context.Context, riderID *uuid.UUID) ([]ListRiderStopsRow, error) {
+	rows, err := q.db.Query(ctx, listRiderStops, riderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRiderStopsRow
+	for rows.Next() {
+		var i ListRiderStopsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Status,
+			&i.PickupLat,
+			&i.PickupLng,
+			&i.DropLat,
+			&i.DropLng,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockOrder = `-- name: LockOrder :one
 SELECT id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at FROM orders WHERE id = $1 FOR UPDATE
 `
@@ -329,21 +376,31 @@ UPDATE orders SET
     ready_at       = CASE WHEN $1 = 'READY' THEN clock_timestamp() ELSE ready_at END,
     picked_up_at   = CASE WHEN $1 = 'PICKED_UP' THEN clock_timestamp() ELSE picked_up_at END,
     delivered_at   = CASE WHEN $1 = 'DELIVERED' THEN clock_timestamp() ELSE delivered_at END,
-    cancelled_at   = CASE WHEN $1 = 'CANCELLED' THEN clock_timestamp() ELSE cancelled_at END
-WHERE id = $3
+    cancelled_at   = CASE WHEN $1 = 'CANCELLED' THEN clock_timestamp() ELSE cancelled_at END,
+    promised_at    = CASE WHEN $1 = 'ACCEPTED'
+                          THEN COALESCE(promised_at, clock_timestamp() + make_interval(secs => $3::float8))
+                          ELSE promised_at END
+WHERE id = $4
 RETURNING id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at
 `
 
 type SetOrderStatusParams struct {
-	Status        string
-	PaymentStatus string
-	ID            uuid.UUID
+	Status         string
+	PaymentStatus  string
+	PromiseSeconds float64
+	ID             uuid.UUID
 }
 
-// SetOrderStatus writes a status with its timestamp. Only orders.Transition may
+// SetOrderStatus writes a status with its timestamp. The move to ACCEPTED also
+// sets promised_at, once: that many seconds from now. Only orders.Transition may
 // call it.
 func (q *Queries) SetOrderStatus(ctx context.Context, arg SetOrderStatusParams) (Order, error) {
-	row := q.db.QueryRow(ctx, setOrderStatus, arg.Status, arg.PaymentStatus, arg.ID)
+	row := q.db.QueryRow(ctx, setOrderStatus,
+		arg.Status,
+		arg.PaymentStatus,
+		arg.PromiseSeconds,
+		arg.ID,
+	)
 	var i Order
 	err := row.Scan(
 		&i.ID,

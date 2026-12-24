@@ -32,6 +32,9 @@ type Config struct {
 	AutoAccept bool
 	// WebhookURL is where the mock provider sends its events: our own webhook.
 	WebhookURL string
+	// Changed tells the followers of an order that it changed. It is called after
+	// the commit. Required.
+	Changed func(ctx context.Context, order uuid.UUID)
 }
 
 // Service handles the webhook and the mock provider.
@@ -119,6 +122,9 @@ func (s *Service) receive(ctx context.Context, body []byte) (duplicate bool, err
 		duplicate, err = s.apply(ctx, tx, e.ID, orderID, amount)
 		return err
 	})
+	if err == nil && !duplicate {
+		s.cfg.Changed(ctx, orderID)
+	}
 	return duplicate, err
 }
 

@@ -2,7 +2,7 @@
 
 Backend that assigns food orders to the nearest free rider and streams the delivery live. Go, PostgreSQL 16, Redis 7.
 
-Under construction: accounts, orders, payments, rider locations and dispatch work; live tracking and support don't exist yet. See [CONTEXT.md](CONTEXT.md).
+Under construction: accounts, orders, payments, rider locations, dispatch and live tracking work; support doesn't exist yet. See [CONTEXT.md](CONTEXT.md).
 
 ## Run it
 
@@ -31,6 +31,33 @@ curl -s -X POST localhost:8080/api/riders/$RIDER/offers/$OFFER/accept -H "Author
 
 The rider then moves the order to PICKED_UP and DELIVERED. Riders send `POST /api/riders/{id}/location` with `{"lat", "lng"}` every 5 seconds, and get no offers after 60 seconds of silence. `/docs` describes every call.
 
+### Follow an order live
+
+```sh
+curl -N localhost:8080/api/orders/$ORDER/track -H "Authorization: Bearer $CUSTOMER_TOKEN"
+```
+
+This is a stream of server-sent events: a `snapshot`, then `status`, `rider_assigned`, `location` and `eta` until the order is delivered or cancelled. Every event carries the whole state:
+
+```
+event: location
+data: {"type":"location","order_id":"…","status":"PICKED_UP","rider":{"id":"…","lat":12.97,"lng":77.59,"updated_at":"…","stale":false},"eta_seconds":540,"eta_at":"…"}
+```
+
+In a browser, where `EventSource` can't send headers, put the token in the URL. Only this route accepts it there:
+
+```js
+const events = new EventSource(`/api/orders/${id}/track?access_token=${token}`)
+for (const name of ['snapshot', 'status', 'rider_assigned', 'location', 'eta'])
+  events.addEventListener(name, e => {
+    const order = JSON.parse(e.data)
+    show(order)
+    if (['DELIVERED', 'CANCELLED'].includes(order.status)) events.close() // or it connects again
+  })
+```
+
+A proxy in front of the server must not buffer this route, and should not log its query. nginx obeys the `X-Accel-Buffering: no` that we send.
+
 ### Isolation between test runs
 
 You can call `/api/eval/actors` as often as you like, also at the same place, without wiping the database. Each call is a batch:
@@ -58,7 +85,7 @@ make sim BASE_URL=https://example.com                   # any deployment with EV
 make sim ARGS=-h                                        # all flags
 ```
 
-Riders ping every 5 seconds, poll their offers every second, accept, ride to the restaurant and on to the customer. Some ignore an offer or accept it too late, and some requests are sent twice at once. The simulator (`cmd/sim`) uses only the public API, and checks what the server told it: no order for two riders, nobody over capacity, no order lost, no duplicate order. It prints response times and exits with 1 if anything is wrong. For a deployment with a webhook secret of its own, set `WEBHOOK_SECRET`.
+Riders ping every 5 seconds, poll their offers every second, accept, ride to the restaurant and on to the customer. Some ignore an offer or accept it too late, and some requests are sent twice at once. One customer in ten follows their order live. The simulator (`cmd/sim`) uses only the public API, and checks what the server told it: no order for two riders, nobody over capacity, no order lost, no duplicate order, and every follower sees every status in order and the rider move. It prints response times and exits with 1 if anything is wrong. For a deployment with a webhook secret of its own, set `WEBHOOK_SECRET`.
 
 ## Work on it
 

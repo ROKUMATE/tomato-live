@@ -13,6 +13,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/orders"
 	"github.com/ROKUMATE/tomato-live/internal/payments"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
+	"github.com/ROKUMATE/tomato-live/internal/track"
 )
 
 // Deps is what the routes need.
@@ -21,6 +22,7 @@ type Deps struct {
 	Orders   *orders.Service
 	Payments *payments.Service
 	Riders   *riders.Service
+	Track    *track.Hub
 	// MockPayments adds the route of the mock payment provider, which lets
 	// customers pay without money.
 	MockPayments bool
@@ -49,6 +51,9 @@ func NewRouter(d Deps) *chi.Mux {
 		if d.Eval != nil {
 			r.Post("/eval/actors", d.Eval.CreateActors)
 		}
+
+		// The only route that also takes its token from the query.
+		r.With(d.Auth.Tokens().AuthenticateStream).Get("/orders/{id}/track", d.Track.Track)
 
 		r.Group(func(r chi.Router) {
 			r.Use(d.Auth.Tokens().Authenticate)

@@ -47,6 +47,45 @@ func (s story) carry(rider, order string, accepted, delivered float64) {
 	s.deliver(order, delivered)
 }
 
+// watch makes the customer see an order's events, one a second from second 9 on. A
+// step in capitals is a status, "@" is a location event, "|" a lost connection, and
+// "." the end of the stream.
+func (s story) watch(order, rider, steps string) {
+	t := &trip{order: order, joined: sec(8)}
+	s.trips = append(s.trips, t)
+	status, at := "PLACED", 9.0
+	for i, step := range strings.Fields(steps) {
+		e := sighting{at: sec(at), kind: "status"}
+		switch step {
+		case ".":
+			t.ended = e.at
+			continue
+		case "|":
+			t.gaps = append(t.gaps, len(t.events))
+			continue
+		case "@":
+			e.kind, e.rider = "location", rider
+		case riderAssigned:
+			e.kind, e.rider = riderAssigned, rider
+		default:
+			status = step
+		}
+		if i == 0 || len(t.gaps) > 0 && t.gaps[len(t.gaps)-1] == len(t.events) {
+			e.kind = "snapshot"
+		}
+		e.status = status
+		t.events = append(t.events, e)
+		at++
+	}
+}
+
+// ride makes a rider ping every 5 seconds, from somewhere else each time.
+func (s story) ride(rider string, from, to float64) {
+	for at := from; at <= to; at += 5 {
+		s.pings = append(s.pings, ping{rider: rider, sent: sec(at), at: point{at, at}, moved: true})
+	}
+}
+
 func TestCheck(t *testing.T) {
 	tests := []struct {
 		name           string
@@ -133,6 +172,69 @@ func TestCheck(t *testing.T) {
 			s.accept("anna", "old", 10)
 			s.accept("ben", "old", 10.2)
 		}},
+
+		// What a customer sees who follows an order. The events come at 9, 10, 11...
+		{"every status, and the rider moves", "", nil, nil, func(s story) {
+			s.carry("anna", "o1", 12, 16)
+			s.ride("anna", 1, 16)
+			s.watch("o1", "anna", "PLACED ACCEPTED READY rider_assigned @ PICKED_UP @ DELIVERED .")
+		}},
+		{"a status is missing", "missed_status", []string{"o1"}, nil, func(s story) {
+			s.carry("anna", "o1", 12, 16)
+			s.watch("o1", "anna", "PLACED READY rider_assigned PICKED_UP DELIVERED .")
+		}},
+		{"nobody said that there is a rider", "missed_status", []string{"o1"}, nil, func(s story) {
+			s.carry("anna", "o1", 12, 16)
+			s.watch("o1", "anna", "PLACED ACCEPTED READY PICKED_UP DELIVERED .")
+		}},
+		{"a status comes twice", "status_out_of_order", []string{"o1"}, nil, func(s story) {
+			s.carry("anna", "o1", 12, 16)
+			s.watch("o1", "anna", "PLACED ACCEPTED ACCEPTED READY rider_assigned PICKED_UP DELIVERED .")
+		}},
+		{"a location with an old status", "status_out_of_order", []string{"o1"}, nil, func(s story) {
+			s.carry("anna", "o1", 12, 16)
+			s.watch("o1", "anna", "PLACED ACCEPTED READY rider_assigned PICKED_UP @ DELIVERED .")
+			s.trips[0].events[5].status = "READY"
+		}},
+		{"the customer never hears of the delivery", "missed_status", []string{"o1"}, nil, func(s story) {
+			s.carry("anna", "o1", 12, 16)
+			s.watch("o1", "anna", "PLACED ACCEPTED READY rider_assigned PICKED_UP")
+		}},
+		{"the server hangs up too early", "stream_ended_early", []string{"o1"}, nil, func(s story) {
+			s.carry("anna", "o1", 12, 16)
+			s.watch("o1", "anna", "PLACED ACCEPTED READY .")
+		}},
+		{"the server never hangs up", "stream_not_ended", []string{"o1"}, nil, func(s story) {
+			s.carry("anna", "o1", 12, 16)
+			s.watch("o1", "anna", "PLACED ACCEPTED READY rider_assigned PICKED_UP DELIVERED")
+		}},
+		{"the network fails, and two statuses pass meanwhile", "", nil, nil, func(s story) {
+			s.carry("anna", "o1", 12, 16)
+			s.watch("o1", "anna", "PLACED ACCEPTED | PICKED_UP DELIVERED .")
+		}},
+		{"the stream can't be opened", "no_stream", []string{"o1"}, nil, func(s story) {
+			s.carry("anna", "o1", 12, 16)
+			s.trips = append(s.trips, &trip{order: "o1"})
+		}},
+		{"the rider moves, and the customer sees nothing of it", "no_location", []string{"o1"}, []string{"anna"}, func(s story) {
+			s.carry("anna", "o1", 12, 40)
+			s.ride("anna", 13, 38)
+			s.watch("o1", "anna", "PLACED ACCEPTED READY rider_assigned @ PICKED_UP DELIVERED .")
+		}},
+		{"the rider stands still", "", nil, nil, func(s story) {
+			s.carry("anna", "o1", 12, 40)
+			s.ride("anna", 13, 38)
+			for i := range s.pings {
+				s.pings[i].moved = false
+			}
+			s.watch("o1", "anna", "PLACED ACCEPTED READY rider_assigned PICKED_UP DELIVERED .")
+		}},
+		{"the rider moves before and after the order", "", nil, nil, func(s story) {
+			s.carry("anna", "o1", 12, 16)
+			s.ride("anna", 1, 11)
+			s.ride("anna", 17, 60)
+			s.watch("o1", "anna", "PLACED ACCEPTED READY rider_assigned PICKED_UP DELIVERED .")
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -158,6 +260,24 @@ func TestCheck(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestPingToEvent(t *testing.T) {
+	s := newStory("anna")
+	s.ride("anna", 5, 25)
+	s.trips = []*trip{{events: []sighting{
+		{at: sec(8), kind: riderAssigned, rider: "anna"},
+		{at: sec(8.1), kind: "location", rider: "anna", place: point{5, 5}},             // from before the customer knew anna
+		{at: sec(10.2), kind: "location", rider: "anna", place: point{10, 10.00000001}}, // rounded on the way
+		{at: sec(15.4), kind: "location", rider: "anna", place: point{15, 15}},
+		{at: sec(19), kind: "location", rider: "anna", place: point{15, 15}},
+		{at: sec(20.1), kind: "eta", rider: "anna", place: point{20, 20}},
+		{at: sec(20.2), kind: "location", rider: "ben", place: point{20, 20}},
+		{at: sec(24), kind: "location", rider: "anna", place: point{24, 24}}, // nobody was there
+	}}}
+	if got, want := s.pingToEvent(), []time.Duration{200 * time.Millisecond, 400 * time.Millisecond}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
 	}
 }
 

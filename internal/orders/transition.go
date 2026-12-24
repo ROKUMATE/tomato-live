@@ -8,13 +8,16 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/ROKUMATE/tomato-live/internal/auth"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
+	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
+	"github.com/ROKUMATE/tomato-live/internal/track/eta"
 )
 
 // Status is where an order is in its life.
@@ -128,7 +131,15 @@ func Transition(ctx context.Context, tx pgx.Tx, id uuid.UUID, to Status, actor A
 	if to == Cancelled && payment == PaymentPaid {
 		payment = RefundDue
 	}
-	order, err = q.SetOrderStatus(ctx, dbgen.SetOrderStatusParams{ID: id, Status: string(to), PaymentStatus: payment})
+	var promise time.Duration
+	if to == Accepted {
+		if promise, err = promiseFor(ctx, q, order); err != nil {
+			return Change{}, err
+		}
+	}
+	order, err = q.SetOrderStatus(ctx, dbgen.SetOrderStatusParams{
+		ID: id, Status: string(to), PaymentStatus: payment, PromiseSeconds: promise.Seconds(),
+	})
 	if err != nil {
 		return Change{}, fmt.Errorf("set order status: %w", err)
 	}
@@ -149,6 +160,23 @@ func Transition(ctx context.Context, tx pgx.Tx, id uuid.UUID, to Status, actor A
 		return Change{}, fmt.Errorf("after move to %s: %w", to, err)
 	}
 	return change, nil
+}
+
+// promiseSlack is what we add to the first ETA, before we call an order late.
+const promiseSlack = 5 * time.Minute
+
+// promiseFor returns how long after ACCEPTED we promise an order: its ETA at that
+// moment, when the kitchen starts and there is no rider yet, and some slack.
+func promiseFor(ctx context.Context, q *dbgen.Queries, o dbgen.Order) (time.Duration, error) {
+	prep, err := q.GetPrepMinutes(ctx, o.RestaurantID)
+	if err != nil {
+		return 0, fmt.Errorf("load prep time: %w", err)
+	}
+	return promiseSlack + eta.Estimate(nil, nil, eta.Order{
+		Pickup:   geo.Point{Lat: o.PickupLat, Lng: o.PickupLng},
+		Drop:     geo.Point{Lat: o.DropLat, Lng: o.DropLng},
+		PrepLeft: time.Duration(prep) * time.Minute,
+	}), nil
 }
 
 // check decides whether actor may move order to a status. An owner asking for

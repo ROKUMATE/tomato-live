@@ -20,6 +20,9 @@ SELECT * FROM customers WHERE id = @id;
 -- name: GetRestaurant :one
 SELECT * FROM restaurants WHERE id = @id;
 
+-- name: GetPrepMinutes :one
+SELECT prep_minutes FROM restaurants WHERE id = @id;
+
 -- name: ListRestaurants :many
 SELECT r.*, u.name, u.created_at
 FROM restaurants r
