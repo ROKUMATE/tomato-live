@@ -144,31 +144,47 @@ func (q *Queries) ExpireOffer(ctx context.Context, orderID uuid.UUID) (Offer, er
 }
 
 const freeRiders = `-- name: FreeRiders :many
-SELECT r.id, EXISTS (SELECT 1 FROM offers f WHERE f.order_id = $1 AND f.rider_id = r.id) AS refused
-FROM riders r
-WHERE r.id = ANY ($2::uuid[])
+SELECT r.id,
+       EXISTS (SELECT 1 FROM offers f WHERE f.order_id = o.id AND f.rider_id = r.id) AS refused,
+       COALESCE(rider.eval_batch <> restaurant.eval_batch, false)::bool AS stranger
+FROM orders o
+JOIN users restaurant ON restaurant.id = o.restaurant_id
+JOIN riders r ON r.id = ANY ($1::uuid[])
+JOIN users rider ON rider.id = r.id
+WHERE o.id = $2
   AND r.load < r.capacity
+  AND (COALESCE(rider.eval_batch = restaurant.eval_batch, true)
+       OR o.ready_at > clock_timestamp() - interval '60 seconds'
+       OR NOT EXISTS (
+           SELECT 1 FROM users mate
+           WHERE mate.eval_batch = restaurant.eval_batch AND mate.role = 'rider'))
   AND NOT EXISTS (
       SELECT 1 FROM offers f
-      WHERE f.order_id = $1 AND f.rider_id = r.id
+      WHERE f.order_id = o.id AND f.rider_id = r.id
         AND COALESCE(f.responded_at, f.expires_at) > clock_timestamp() - make_interval(secs => $3::float8))
 `
 
 type FreeRidersParams struct {
-	OrderID        uuid.UUID
 	RiderIds       []uuid.UUID
+	OrderID        uuid.UUID
 	ReofferSeconds float64
 }
 
 type FreeRidersRow struct {
-	ID      uuid.UUID
-	Refused bool
+	ID       uuid.UUID
+	Refused  bool
+	Stranger bool
 }
 
 // FreeRiders keeps the riders who have room. Somebody who declined this order or
 // let it time out is left out for a while, and marked as refused after that.
+//
+// A stranger comes from another call to /api/eval/actors than the order's
+// restaurant. Strangers are left out too, unless the order became READY less than
+// a minute ago or its own batch has no riders at all. Accounts without a batch,
+// so all real ones, are never strangers.
 func (q *Queries) FreeRiders(ctx context.Context, arg FreeRidersParams) ([]FreeRidersRow, error) {
-	rows, err := q.db.Query(ctx, freeRiders, arg.OrderID, arg.RiderIds, arg.ReofferSeconds)
+	rows, err := q.db.Query(ctx, freeRiders, arg.RiderIds, arg.OrderID, arg.ReofferSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +192,7 @@ func (q *Queries) FreeRiders(ctx context.Context, arg FreeRidersParams) ([]FreeR
 	var items []FreeRidersRow
 	for rows.Next() {
 		var i FreeRidersRow
-		if err := rows.Scan(&i.ID, &i.Refused); err != nil {
+		if err := rows.Scan(&i.ID, &i.Refused, &i.Stranger); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

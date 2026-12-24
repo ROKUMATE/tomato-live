@@ -1,7 +1,7 @@
 -- Bulk inserts for /api/eval/actors.
 
 -- name: CopyUsers :copyfrom
-INSERT INTO users (id, role, name) VALUES (@id, @role, @name);
+INSERT INTO users (id, role, name, eval_batch) VALUES (@id, @role, @name, @eval_batch);
 
 -- name: CopyRiders :copyfrom
 INSERT INTO riders (id, capacity) VALUES (@id, @capacity);

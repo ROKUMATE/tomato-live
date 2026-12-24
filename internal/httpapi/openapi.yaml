@@ -496,6 +496,10 @@ paths:
         Needs no token, so it is a 404 unless the server runs with `EVAL_MODE=true`.
         Riders and restaurants are placed within 1 km of `near`, and customers within 3 km. Riders are
         online for a minute without a ping, but rank after every rider who has really sent one.
+
+        Each call is a batch of its own. An order goes to the riders of its restaurant's batch first. It
+        goes to those of another batch only in its first minute as READY, or when its own batch has no
+        riders at all. So test runs at the same place don't disturb each other.
       requestBody:
         required: true
         content:

@@ -29,7 +29,8 @@ type CopyRidersParams struct {
 }
 
 type CopyUsersParams struct {
-	ID   uuid.UUID
-	Role string
-	Name string
+	ID        uuid.UUID
+	Role      string
+	Name      string
+	EvalBatch *uuid.UUID
 }

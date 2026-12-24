@@ -31,6 +31,16 @@ curl -s -X POST localhost:8080/api/riders/$RIDER/offers/$OFFER/accept -H "Author
 
 The rider then moves the order to PICKED_UP and DELIVERED. Riders send `POST /api/riders/{id}/location` with `{"lat", "lng"}` every 5 seconds, and get no offers after 60 seconds of silence. `/docs` describes every call.
 
+### Isolation between test runs
+
+You can call `/api/eval/actors` as often as you like, also at the same place, without wiping the database. Each call is a batch:
+
+- An order goes to the riders of its restaurant's batch first, whoever else is nearer.
+- Riders of another batch get it only in its first minute as READY, or when its own batch has no riders at all. The second rule is for tests that create riders and restaurants in separate calls.
+- Accounts made with `/api/auth/register` belong to no batch and match everybody.
+
+So orders left over from one test don't take the riders of the next, and riders left over don't get its orders while it has a free rider of its own. For the cleanest result, create riders and restaurants in one call.
+
 **Never use `EVAL_MODE` in production.** Anyone can create accounts, and the server trusts the prices that clients send, so a customer could order anything for ₹1. With it off, every price comes from the restaurant's menu.
 
 **The same goes for `MOCK_PAYMENTS`**, which lets customers pay for their orders without money. Use a private `WEBHOOK_SECRET` as well: the one in `.env.example` is public.

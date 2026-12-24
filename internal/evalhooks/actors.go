@@ -119,10 +119,11 @@ func (s *Service) create(ctx context.Context, in actorsRequest, near geo.Point, 
 		Restaurants: make([]actor, in.Restaurants),
 		Customers:   make([]actor, in.Customers),
 	}
+	batch := uuid.New() // keeps this test run apart from the others, see dispatch
 	users := make([]dbgen.CopyUsersParams, 0, in.Riders+in.Restaurants+in.Customers)
 	newActor := func(role auth.Role, name string) (actor, error) {
 		id := uuid.New()
-		users = append(users, dbgen.CopyUsersParams{ID: id, Role: string(role), Name: name})
+		users = append(users, dbgen.CopyUsersParams{ID: id, Role: string(role), Name: name, EvalBatch: &batch})
 		token, _, err := s.tokens.Issue(auth.Principal{ID: id, Role: role})
 		return actor{ID: id, Token: token}, err
 	}
