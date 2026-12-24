@@ -47,6 +47,19 @@ So orders left over from one test don't take the riders of the next, and riders 
 
 If your `.env` is from before orders existed, copy `WEBHOOK_SECRET`, `EVAL_MODE` and `MOCK_PAYMENTS` into it from `.env.example`.
 
+## Simulate a busy evening
+
+With the server running:
+
+```sh
+make sim                                                # 200 orders, 100 moving riders, 2 minutes
+make sim ARGS="--riders 100 --orders 300 --speed 200"   # more orders than the riders can carry at once
+make sim BASE_URL=https://example.com                   # any deployment with EVAL_MODE=true
+make sim ARGS=-h                                        # all flags
+```
+
+Riders ping every 5 seconds, poll their offers every second, accept, ride to the restaurant and on to the customer. Some ignore an offer or accept it too late, and some requests are sent twice at once. The simulator (`cmd/sim`) uses only the public API, and checks what the server told it: no order for two riders, nobody over capacity, no order lost, no duplicate order. It prints response times and exits with 1 if anything is wrong. For a deployment with a webhook secret of its own, set `WEBHOOK_SECRET`.
+
 ## Work on it
 
 Needs Go; the right version downloads itself.

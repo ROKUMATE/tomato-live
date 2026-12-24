@@ -4,7 +4,7 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Steps 1 (foundation), 2 (orders, payments, eval actors) and 3 (rider locations, dispatch) are built. Step 3 is on branch `step-3-dispatch`. Tracking (M5) and support (M7) don't exist yet: those packages hold only a `doc.go`.
+Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch) and 4 (two queue fixes, simulator) are built. Step 4 is on branch `step-4-simulator`. Tracking (M5) and support (M7) don't exist yet: those packages hold only a `doc.go`.
 
 Working:
 - Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
@@ -14,12 +14,21 @@ Working:
 - **Dispatch** (`internal/dispatch`): the worker of ARCHITECTURE section 7. `steps.go` holds one function per transaction, `search.go` the choice of riders, `dispatch.go` the loop.
 - **Eval actors** (`internal/evalhooks`), only with `EVAL_MODE=true`. Riders are placed within 1 km of `near`.
 - **Race suite** in `test/race` (G1), two copies of the app on one database. `make race` runs it 20 times.
-- CI: lint, sqlc check, tests with `-race`, the race suite 3 times, build, `make dev`, and `make contract FINISHED_ONLY=1`.
+- **Simulator** in `cmd/sim` (G2), over HTTP only. `history.go` is its record, `check.go` the rules, both free of I/O. The linter forbids it and `test/contract` to import `internal/`.
+- CI: lint, sqlc check, tests with `-race`, the race suite 3 times, build, `make dev`, a short simulation, and `make contract FINISHED_ONLY=1`.
 
-`make contract` without that flag stays red until M5 and M7 have behaviour tests. `make sim` still exits non-zero: the simulator (G2) isn't written.
+`make contract` without that flag stays red until M5 and M7 have behaviour tests.
 
 ## Decisions
 
+- **New orders go before waiting ones** (`dispatch_jobs.waiting`, section 7; the user's choice). With 2,500 waiting orders and 8 workers a new one is offered within about 0.02s. Before, it got no offer within 20s. `TestNewOrderIsNotStarved`.
+- **Every call to `/api/eval/actors` is a batch** (`users.eval_batch`, section 6; the user's choice). It outranks refused and seeded, and riders of another batch count as a last resort for the 5 km circle too, so the search looks up to 8 km for a rider of the order's own batch first. `TestLeftoverRidersComeLast`, `TestLeftoverOrdersLeaveTheNextTestAlone`, `TestBatchesThatStillMatch`.
+- **The two fixes share migration 00003.** Neither touches a lock or a guard.
+- **Simulator, lost orders:** every order that is created and not delivered when `--wait` is over counts as lost, also one that still waits for a rider. From outside there is no telling a slow dispatch from one that dropped the order.
+- **Simulator, no false alarms:** a rider holds an order from the answer to the accept until the request that ends it is sent. The server held it for longer on both sides.
+- **Simulator, `--speed`** is in metres per second, 25 by default, about three times as fast as a scooter in town, so that a run takes minutes.
+- **Simulator, `--seed`** repeats the choices, not the ids: event ids are global, so a second run with the same ones would never pay its orders.
+- **`G2_simulator` in the contract tests** uses riders who answer every offer, to stay under a minute. The runs in CI and in `race-check` have riders who don't.
 - **Webhook lock order (changed ARCHITECTURE section 9).** The order is locked before the payment event is inserted. The insert's foreign key takes KEY SHARE on the order, so with the old sequence two events for one order each held KEY SHARE and waited for the other's FOR UPDATE: a deadlock, and a 500. `TestTwoEventsPerOrderInParallelDoNotDeadlock` failed with 40P01 on the old sequence. The same trap waits for anything that inserts an offer, event or job before locking its order.
 - **Order of checks on a status change:** not yours 403, then impossible move 409, then wrong role 403, then unpaid 409.
 - **Request hash** covers the whole JSON body, even fields we ignore, but not spacing or key order. A replay is looked up before pricing, so a menu change can't break a retry.
@@ -47,8 +56,10 @@ Working:
 
 ## Known gaps
 
-- **READY orders are never dropped, also those left over from an earlier test run.** They have waited longest, so they go first, and take the riders of the next run if it is in the same place. Wipe the database before the judges' run. The contract tests avoid it by giving each city a random place.
-- **Too many waiting orders starve new ones.** Every waiting order is retried every second, the longest-waiting first, so they use the workers up. Measured with one copy, 8 workers, Docker on a laptop, and no rider near the waiting orders: a new order was offered within 0.12s with 300 waiting and 0.3s with 1,000, but not within 20s with 2,000. More `DISPATCH_WORKERS` or another copy move the limit. The real fix is to back off for orders that have waited for minutes, which changes "every second, forever": the user's decision.
+- **READY orders are never dropped.** Leftovers of old test runs are tried every second for ever. They no longer disturb anybody, but thousands of them cost CPU.
+- **A leftover rider can still cost an order 30s.** When all riders of its own batch are full, an order in its first minute as READY may be offered to a rider of an earlier run who was seen within the last minute. Nobody answers. It follows from the 60s rule, and ends a minute after the earlier run. The other way round, a leftover order can take a rider of the new run during its own first minute.
+- **Batches can't help when riders and restaurants come from separate calls.** Such an order has no riders of its own, so everybody nearby will do, leftovers included.
+- **In a lasting shortage new orders win.** They are tried at once and go first, so an old order can wait until the stream of new ones thins out.
 - **Many workers at one hotspot lose many races.** They all pick the nearest free rider, one transaction each, and queue on that rider's row. On one slow CPU with `-race`, slow ticks tried 8 full riders on average and 23 at most, and took up to 5s. It is safe, and an order whose tick runs out of time is tried again when its lease ends. Reloading the free riders after 1 lost race instead of 10 was tried and did not help.
 - Nothing is published to Redis when an order changes. M5 needs `order:{id}`, after the commit.
 - The race test that restarts Redis needs Docker. It is skipped when `TEST_REDIS_URL` is set.
@@ -59,4 +70,4 @@ Working:
 
 ## What's next
 
-Step 4: live tracking and ETA (M5), ARCHITECTURE section 8. Publish `order:{id}` after the commit of every transition, assignment, expiry and cancellation. `rider:{id}:loc` is already published by every ping, and the channel carries the store's key prefix.
+Step 5: live tracking and ETA (M5), ARCHITECTURE section 8. Publish `order:{id}` after the commit of every transition, assignment, expiry and cancellation. `rider:{id}:loc` is already published by every ping, and the channel carries the store's key prefix. The simulator could then subscribe to a few orders as their customers do.
