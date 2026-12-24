@@ -72,7 +72,7 @@ func (d *Dispatcher) candidates(ctx context.Context, orderID uuid.UUID, pickup g
 	}
 	found, err := d.nearest(ctx, orderID, pickup, radii)
 	if err == nil && len(found) > 0 && d.cfg.Batching {
-		found, err = d.preferPairs(ctx, orderID, pickup, drop, found)
+		found, err = d.preferPairs(ctx, orderID, pickup, drop, radii[len(radii)-1], found)
 	}
 	if err != nil {
 		return nil, err
@@ -87,9 +87,10 @@ func (d *Dispatcher) candidates(ctx context.Context, orderID uuid.UUID, pickup g
 
 // preferPairs moves the riders who can deliver this order together with one that
 // they have accepted already to the front of their rank. Its customer lives at most
-// drop metres from ours. That decides only who is asked first: a slot is reserved for
-// them like for everybody else.
-func (d *Dispatcher) preferPairs(ctx context.Context, orderID uuid.UUID, pickup geo.Point, drop float64, found []candidate) ([]candidate, error) {
+// drop metres from ours, and they are at most radius metres from the restaurant, like
+// everybody the search finds. That decides only who is asked first: a slot is reserved
+// for them like for everybody else.
+func (d *Dispatcher) preferPairs(ctx context.Context, orderID uuid.UUID, pickup geo.Point, drop, radius float64, found []candidate) ([]candidate, error) {
 	rows, err := dbgen.New(d.pool).ListMates(ctx, orderID)
 	if err != nil {
 		return nil, fmt.Errorf("find orders to batch with: %w", err)
@@ -124,7 +125,7 @@ func (d *Dispatcher) preferPairs(ctx context.Context, orderID uuid.UUID, pickup 
 		return nil, err
 	}
 	for _, c := range more {
-		if c.rank() == found[0].rank() && c.Distance <= found[0].Distance+batchDetour {
+		if c.rank() == found[0].rank() && c.Distance <= min(found[0].Distance+batchDetour, radius) {
 			found = append(found, c)
 		}
 	}

@@ -173,6 +173,19 @@ func TestCourierBehindACrowd(t *testing.T) {
 	}
 }
 
+// Batching must not reach further than the search: 8 km without a surge.
+func TestCourierOutsideTheRadius(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, Config{Batching: true})
+	restaurant, nearest, courier := f.restaurant(t), f.riderAt(t, 7800), f.riderAt(t, 8200)
+	f.has(t, courier, f.readyFrom(t, restaurant, 2000))
+	second := f.readyFrom(t, restaurant, 2000)
+	f.runOnce(t)
+	if f.offeredTo(t, second) != nearest {
+		t.Error("a rider outside the largest radius was asked")
+	}
+}
+
 // The first order leaves the restaurant between the search and the offer.
 func TestFirstOrderIsPickedUpDuringTheSearch(t *testing.T) {
 	t.Parallel()

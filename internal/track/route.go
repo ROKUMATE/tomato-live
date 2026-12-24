@@ -62,8 +62,8 @@ func (h *Hub) routes(ctx context.Context, list ...dbgen.Order) (map[uuid.UUID][]
 //
 // Batched orders are one stop at the restaurant, and then their customers in the
 // order in which the rider accepted them. That also holds between the two pickups,
-// whichever of them comes first. Only a rider who has left without the second order
-// has to come back for it.
+// whichever of them comes first. Only a rider who has left without a part of the
+// batch has to come back, once, for everything that is still there.
 func plan(route []stop, own dbgen.Order, at *riders.Position) (ahead []eta.Order, sameStop bool) {
 	batches := map[uuid.UUID][]stop{}
 	for _, s := range route {
@@ -78,18 +78,19 @@ func plan(route []stop, own dbgen.Order, at *riders.Position) (ahead []eta.Order
 	}
 	done := map[uuid.UUID]bool{}
 	for _, s := range route {
-		key := batchOf(route, s)
-		if done[key] {
+		if done[s.id] {
 			continue
 		}
-		together := batches[key]
+		together := batches[batchOf(route, s)]
 		if apart(together, at) {
-			together = []stop{*find(together, s.id)}
-		} else {
-			done[key] = true
-			together = oneStop(together)
+			if now := find(together, s.id); now.order.PickedUp {
+				together = []stop{*now}
+			} else {
+				together = slices.DeleteFunc(slices.Clone(together), func(s stop) bool { return s.order.PickedUp })
+			}
 		}
-		for _, next := range together {
+		for _, next := range oneStop(together) {
+			done[next.id] = true
 			if next.id == own.ID {
 				return ahead, next.order.SameStop
 			}

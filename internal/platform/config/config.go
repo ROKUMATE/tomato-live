@@ -97,12 +97,11 @@ func Load(getenv func(string) string) (Config, error) {
 		MockPayments:        r.boolean("MOCK_PAYMENTS", false),
 		EvalMode:            r.boolean("EVAL_MODE", false),
 
-		OfferTTL:            r.duration("OFFER_TTL", 30*time.Second),
-		OfflineAfter:        r.duration("OFFLINE_AFTER", 60*time.Second),
-		DispatchWorkers:     r.integer("DISPATCH_WORKERS", 8, 0, 200),
-		DispatchRadius:      float64(r.integer("DISPATCH_RADIUS_M", 5000, 1, maxRadius)),
-		DispatchMaxRadius:   float64(r.integer("DISPATCH_MAX_RADIUS_M", 8000, 1, maxRadius)),
-		DispatchSurgeRadius: float64(r.integer("DISPATCH_SURGE_RADIUS_M", 12_000, 1, maxRadius)),
+		OfferTTL:          r.duration("OFFER_TTL", 30*time.Second),
+		OfflineAfter:      r.duration("OFFLINE_AFTER", 60*time.Second),
+		DispatchWorkers:   r.integer("DISPATCH_WORKERS", 8, 0, 200),
+		DispatchRadius:    float64(r.integer("DISPATCH_RADIUS_M", 5000, 1, maxRadius)),
+		DispatchMaxRadius: float64(r.integer("DISPATCH_MAX_RADIUS_M", 8000, 1, maxRadius)),
 
 		Batching:     r.boolean("BATCHING", true),
 		Surge:        r.boolean("SURGE", true),
@@ -113,6 +112,8 @@ func Load(getenv func(string) string) (Config, error) {
 		LLMModel:        r.optional("LLM_MODEL", "claude-haiku-5-5"),
 		LLMDailyLimit:   r.integer("LLM_DAILY_LIMIT", 500, 0, 1_000_000),
 	}
+	// A larger DISPATCH_MAX_RADIUS_M alone is no mistake, so the default follows it.
+	c.DispatchSurgeRadius = float64(r.integer("DISPATCH_SURGE_RADIUS_M", max(12_000, int(c.DispatchMaxRadius)), 1, maxRadius))
 	if c.DispatchMaxRadius < c.DispatchRadius {
 		r.problem("DISPATCH_MAX_RADIUS_M must not be smaller than DISPATCH_RADIUS_M")
 	}

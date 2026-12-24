@@ -266,7 +266,7 @@ The same rider repeating a successful accept gets 200 with the same body, becaus
 
 With two orders, the rider delivers what they carry before the next pickup, and otherwise goes by which order they accepted first. So a new order never delays an earlier one. Each stop for another customer costs its way and 2 minutes at the door. A seeded rider has no `rider:{id}` hash: their position comes from `geo:riders`, always as `stale`.
 
-**Batched orders** (section 11) are one stop at the restaurant, one handoff there, and then the customers in the order in which the rider accepted them. That stays so between the two pickups, whichever comes first: otherwise the ETA would for a moment send the rider away with one order and back for the other. Only a rider who pings from more than 200 m away after a pickup has really left without the rest, and then the rule above applies.
+**Batched orders** (section 11) are one stop at the restaurant, one handoff there, and then the customers in the order in which the rider accepted them. That stays so between the two pickups, whichever comes first: otherwise the ETA would for a moment send the rider away with one order and back for the other. Only a rider who pings from more than 200 m away after a pickup has really left without the rest. Then the rule above applies, and what stayed behind is one stop again.
 
 **Promise.** `orders.promised_at` is set once, when the order becomes ACCEPTED: the ETA of that moment, so with a full prep time and no rider yet, plus 5 minutes. An order is late after that.
 
@@ -352,7 +352,7 @@ A rider is preferred for an order when they
 1. have accepted another order from the same restaurant and not picked it up yet,
 2. have a free slot,
 3. would bring it at most 1.5 km from where the other one goes (3 km in a surge), and
-4. are at most 500 m further from the restaurant than the nearest free rider **of the same rank** (section 6).
+4. are at most 500 m further from the restaurant than the nearest free rider **of the same rank** (section 6), and not outside the largest circle of the search.
 
 They go to the front of their rank, never before a better one. The search stops at the first good rider, so riders with such an order whom it has not seen are looked up by id. The 500 m keep "nearest" true for the tests and for the customer.
 

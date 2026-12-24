@@ -114,6 +114,26 @@ func TestPairOnTheStream(t *testing.T) {
 	near("second, alone", eta(second), trip)
 }
 
+// The rider left with the first of three. The other two are one more stop, not two.
+func TestLeftWithoutTwoOfThree(t *testing.T) {
+	t.Parallel()
+	left, seen := time.Now(), time.Now().Add(time.Minute)
+	a, b, c := uuid.New(), uuid.New(), uuid.New()
+	order := func(m float64) eta.Order { return eta.Order{Pickup: north(0), Drop: north(m)} }
+	carried := order(1000)
+	carried.PickedUp = true
+	route := []stop{{id: a, pickedUpAt: &left, order: carried}, {id: b, batchedWith: &a, order: order(2000)}, {id: c, batchedWith: &b, order: order(3000)}}
+	at := &riders.Position{At: north(500), SeenAt: seen, Speed: 5}
+	ahead, same := plan(route, dbgen.Order{ID: b, Status: "READY"}, at)
+	if len(ahead) != 1 || same {
+		t.Errorf("the second order comes after %+v, same stop: %t; want a way back for it", ahead, same)
+	}
+	ahead, same = plan(route, dbgen.Order{ID: c, Status: "READY"}, at)
+	if len(ahead) != 2 || ahead[1].SameStop || !same {
+		t.Errorf("the third order comes after %+v, same stop: %t; want it picked up with the second", ahead, same)
+	}
+}
+
 func TestBatchOfThree(t *testing.T) {
 	t.Parallel()
 	gone, a, b, c := uuid.New(), uuid.New(), uuid.New(), uuid.New()

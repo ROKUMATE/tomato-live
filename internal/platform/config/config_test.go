@@ -60,6 +60,13 @@ func TestLoadBonusFeatures(t *testing.T) {
 	}
 }
 
+func TestSurgeRadiusFollowsTheMaximum(t *testing.T) {
+	c, err := Load(env(map[string]string{"DISPATCH_MAX_RADIUS_M": "15000"}))
+	if err != nil || c.DispatchSurgeRadius != 15_000 {
+		t.Errorf("got %v, %v", c.DispatchSurgeRadius, err)
+	}
+}
+
 func TestLoadSupportSettings(t *testing.T) {
 	c, err := Load(env(nil))
 	if err != nil || c.AnthropicAPIKey != "" || c.LLMModel != "claude-haiku-5-5" || c.LLMDailyLimit != 500 {
