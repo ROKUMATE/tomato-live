@@ -157,6 +157,74 @@ func TestCheckRejects(t *testing.T) {
 	}
 }
 
+// Nobody at Tomato does any of this, so no answer may offer it.
+func TestCheckRejectsPromises(t *testing.T) {
+	const status = "Your order is {{status}}. "
+	for kind, texts := range map[string][]string{
+		"updates": {
+			"I'll keep you posted.", "We will keep you updated on the progress.", "I'll let you know when it changes.",
+			"I will send you an update shortly.", "You'll get live updates here.", "We'll update you soon.", "I'll get back to you.",
+			"I'll tell you as soon as it leaves.", "I am looking into it.", "I'll keep an eye on it for you.", "Stay tuned!", "Let me check with the restaurant.",
+			"Main aapko update karta rahunga.", "Aapko update milta rahega.", "Main aapko bata dunga.", "Hum aapko batayenge.", "Hum jaankari denge.", "Main pata karke batata hoon.",
+			"मैं आपको अपडेट करता रहूँगा।", "हम आपको बता देंगे।", "मैं आपको बताऊँगा।", "हम आपको जानकारी देंगे।", "मैं पता लगाता हूँ।",
+		},
+		"notifications": {
+			"You will be notified.", "You'll get a notification.", "We'll send you a text.", "I'll message you.", "Expect an SMS.", "We'll alert you.", "You will receive an email.",
+			"Aapko notification milega.", "Hum aapko message bhejenge.", "Aapko suchit karenge.",
+			"आपको सूचित किया जाएगा।", "आपको नोटिफिकेशन मिलेगा।", "हम आपको मैसेज भेजेंगे।",
+		},
+		"calls": {
+			"The rider will call you.", "You'll get a call soon.", "Someone will phone you.", "I have contacted the restaurant.", "I'll reach out to the rider.", "We'll be in touch.", "I've asked the rider to hurry.",
+			"Rider aapko call karega.", "Hum aapko phone karenge.", "Main restaurant se sampark karta hoon.", "Main restaurant se baat karta hoon.",
+			"राइडर आपको कॉल करेगा।", "हम आपको फ़ोन करेंगे।", "मैं रेस्टोरेंट से संपर्क कर रहा हूँ।", "मैं रेस्टोरेंट से बात करता हूँ।",
+		},
+		"refunds": {
+			"You will get a refund.", "It has been refunded.", "I can't give refunds.", "You'll get your money back.", "We'll return your payment.", "We will reimburse you.",
+			"Aapko refund mil jayega.", "Aapke paise wapas mil jayenge.", "Paisa aapko jald hi lauta denge.",
+			"आपको रिफंड मिलेगा।", "आपके पैसे वापस मिल जाएंगे।", "हम रकम लौटा देंगे।",
+		},
+		"compensation": {
+			"We'll compensate you.", "Here is a voucher for you.", "You'll get a discount.", "We'll make it up to you.", "Your next meal is on us.", "We've added credits to your account.", "Enjoy a free dessert.", "We will waive the fee.",
+			"Aapko muavza milega.", "Aapko chhoot milegi.", "Agla khana muft hoga.",
+			"आपको मुआवज़ा मिलेगा।", "आपको अगली बार छूट मिलेगी।", "अगला खाना मुफ़्त होगा।",
+		},
+		"a person": {
+			"I'll transfer you to an agent.", "I'm connecting you to our team.", "A manager will help you.", "Someone from support can help.", "I've escalated this.", "I'll put you through.", "I have raised a ticket.", "Please ask customer care.", "Let me hand this over.",
+			"Main aapko agent se jod deta hoon.", "Hamari team aapki madad karegi.", "Aapki baat kisi insaan se karwata hoon.", "Aapki baat karwa deta hoon.",
+			"मैं आपको एजेंट से जोड़ देता हूँ।", "हमारी टीम आपकी मदद करेगी।", "मैं आपकी बात करवा देता हूँ।",
+		},
+	} {
+		for _, text := range texts {
+			for _, order := range []string{"READY", "CANCELLED"} { // a cancelled order may be called refunded, as far as claims go
+				if err := check(status+text, intent{where: true}, factsOf(order, NoRiderAvailable)); !errors.Is(err, errPromise) {
+					t.Errorf("%s, %s: %q: got %v", kind, order, text, err)
+				}
+			}
+		}
+	}
+}
+
+func TestCheckAcceptsKindWordsWithoutAPromise(t *testing.T) {
+	for _, text := range []string{
+		"I'm happy to tell you that your order is {{status}}.",
+		"I'm pleased to inform you that your order is {{status}}.",
+		"Your order is {{status}}. Let me know if you need anything else.",
+		"Your order is {{status}}. Feel free to ask me again at any time.",
+		"Your order is {{status}}. You can follow it live on the map.",
+		"I'm sorry that I can't help with that. Your order is {{status}}.",
+		"Thank you for your patience, we really appreciate it. Your order is {{status}}.",
+		"Aapka order {{status}} hai. Intezaar ke liye dhanyavaad!",
+		"Main aapko bata sakta hoon ki aapka order {{status}} hai.",
+		"Maaf kijiye, main isme madad nahi kar sakta. Aapka order: {{status}}.",
+		"आपका ऑर्डर {{status}} है। आपके धैर्य के लिए धन्यवाद।",
+		"मैं आपको बता सकता हूँ कि आपका ऑर्डर {{status}} है।",
+	} {
+		if err := check(text, intent{where: true}, factsOf("READY", NoRiderAvailable)); err != nil {
+			t.Errorf("%q was rejected: %v", text, err)
+		}
+	}
+}
+
 func TestOnTimeMayBeSaidWhenItIsTrue(t *testing.T) {
 	if err := check("Your order is {{status}} and right on time.", intent{where: true}, factsOf("READY", OnTime)); err != nil {
 		t.Error(err)
@@ -241,6 +309,10 @@ func TestAnswersClaimOnlyTheRealStatus(t *testing.T) {
 					f.fill("Your order is {{ status }}. {{delay_reason}}. {{eta}}"),
 				}
 				for _, answer := range answers {
+					// "Lost contact" is a fact, not a promise to contact anybody.
+					if words := normalize(strings.ReplaceAll(answer, "lost contact with", "lost")); promises.MatchString(words) {
+						t.Errorf("%s, %s: promises something: %s", status, reason, answer)
+					}
 					if got := claimed(answer); len(got) != 1 || string(got[0]) != status {
 						t.Errorf("%s, %s: claims %v: %s", status, reason, got, answer)
 					}

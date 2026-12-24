@@ -53,7 +53,7 @@ func TestHangUpIsNotAServerError(t *testing.T) {
 		}
 		req.Header.Set("Authorization", "Bearer "+token)
 		req.Header.Set("X-Request-ID", id)
-		res, err := client.Do(req) //nolint:bodyclose // both callers do
+		res, err := client.Do(req)
 		return res, err
 	}
 	hangUp := func(id, path, token string) {
