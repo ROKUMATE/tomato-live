@@ -33,6 +33,22 @@ func TestLoadDefaults(t *testing.T) {
 	}
 }
 
+func TestLoadDispatchSettings(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The brief's 30 and 60 seconds, and ARCHITECTURE sections 6 and 7.
+	if c.OfferTTL != 30*time.Second || c.OfflineAfter != 60*time.Second || c.DispatchWorkers != 8 ||
+		c.DispatchRadius != 5000 || c.DispatchMaxRadius != 8000 {
+		t.Errorf("unexpected defaults: %+v", c)
+	}
+	c, err = Load(env(map[string]string{"DISPATCH_WORKERS": "0", "OFFER_TTL": "600ms"}))
+	if err != nil || c.DispatchWorkers != 0 || c.OfferTTL != 600*time.Millisecond {
+		t.Errorf("got %d workers and %v, %v", c.DispatchWorkers, c.OfferTTL, err)
+	}
+}
+
 func TestLoadReportsEveryMissingSettingAtOnce(t *testing.T) {
 	_, err := Load(func(string) string { return "" })
 	if err == nil {
@@ -58,6 +74,11 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		{"pool size", map[string]string{"DB_MAX_CONNS": "0"}, "DB_MAX_CONNS must be"},
 		{"eval mode", map[string]string{"EVAL_MODE": "maybe"}, "EVAL_MODE must be"},
 		{"mock payments", map[string]string{"MOCK_PAYMENTS": "maybe"}, "MOCK_PAYMENTS must be"},
+		{"negative workers", map[string]string{"DISPATCH_WORKERS": "-1"}, "DISPATCH_WORKERS must be"},
+		{"no radius", map[string]string{"DISPATCH_RADIUS_M": "0"}, "DISPATCH_RADIUS_M must be"},
+		{"radius that shrinks", map[string]string{"DISPATCH_RADIUS_M": "9000"}, "DISPATCH_MAX_RADIUS_M must not be smaller"},
+		{"offer ttl", map[string]string{"OFFER_TTL": "0s"}, "OFFER_TTL must be"},
+		{"offline after", map[string]string{"OFFLINE_AFTER": "60"}, "OFFLINE_AFTER must be"},
 		{"shutdown timeout", map[string]string{"SHUTDOWN_TIMEOUT": "15"}, "SHUTDOWN_TIMEOUT must be"},
 		{"admin email alone", map[string]string{"ADMIN_EMAIL": "ops@example.com"}, "must be set together"},
 		{"weak admin password", map[string]string{"ADMIN_EMAIL": "ops@example.com", "ADMIN_PASSWORD": "short"}, "ADMIN_PASSWORD must be"},
