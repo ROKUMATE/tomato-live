@@ -239,13 +239,17 @@ func statusRequest(order, status, token string) request {
 	return request{endpoint: epStatus, ids: []string{order}, token: token, body: map[string]string{"status": status}}
 }
 
+// moves are the statuses that move sets, in the order in which they come.
+var moves = []string{"READY", "PICKED_UP", "DELIVERED"}
+
 // move changes an order's status. When the answer to the first try is lost, the
-// second one can find the change made already, which is a 409.
+// second one can find the change made already, which is a 409. By then a rider may
+// even have taken a READY order further.
 func (s *sim) move(order, status, token, rider string) bool {
 	r := statusRequest(order, status, token)
 	a := s.api.send(r)
 	if a.status == http.StatusConflict && a.tries > 1 {
-		if now, _, ok := s.look(order, token); ok && now == status {
+		if now, _, ok := s.look(order, token); ok && slices.Index(moves, now) >= slices.Index(moves, status) {
 			return true
 		}
 	}

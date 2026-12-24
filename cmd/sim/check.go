@@ -26,6 +26,18 @@ func check(h *history) []violation {
 			})
 		}
 	}
+	for _, id := range sortedKeys(winners) { // orders that another run left behind too
+		if wins := winners[id]; len(wins) > 1 {
+			v := violation{
+				rule: "double_assignment", orders: []string{id},
+				detail: fmt.Sprintf("%d accepts of different offers were answered with 200", len(wins)),
+			}
+			for _, f := range wins {
+				v.riders = append(v.riders, f.rider)
+			}
+			out = append(out, v)
+		}
+	}
 	for _, o := range h.ours() {
 		out = append(out, checkOrder(o, winners[o.id])...)
 	}
@@ -45,16 +57,6 @@ func checkOrder(o *order, wins []*offer) (out []violation) {
 				detail: "the same Idempotency-Key made two orders",
 			})
 		}
-	}
-	if len(wins) > 1 {
-		v := violation{
-			rule: "double_assignment", orders: []string{o.id},
-			detail: fmt.Sprintf("%d accepts of different offers were answered with 200", len(wins)),
-		}
-		for _, f := range wins {
-			v.riders = append(v.riders, f.rider)
-		}
-		out = append(out, v)
 	}
 	if o.closed == 0 {
 		v := violation{rule: "lost_order", orders: []string{o.id}, detail: "created, but never delivered. The server says: " + cmp.Or(o.status, "nothing")}
