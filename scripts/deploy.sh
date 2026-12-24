@@ -22,9 +22,10 @@ check_server "$server"
 on_server "$server" "docker compose version" >/dev/null 2>&1 || die "there is no Docker on $server. Run scripts/server-setup.sh there first"
 
 say "Sending ${sha:0:12} ($(git log -1 --format=%s))"
-# Under another name until all of it has arrived.
+# Under another name until all of it has arrived. A release that is there already is
+# read all the same, or git would fail on a closed pipe.
 git archive --format=tar HEAD | on_server "$server" \
-  "sh -c 'set -e; d=$root/releases/$sha; [ -d \$d ] && exit 0; rm -rf \$d.part; mkdir -p \$d.part; tar -x -C \$d.part; mv \$d.part \$d'" ||
+  "sh -c 'set -e; d=$root/releases/$sha; if [ -d \$d ]; then cat >/dev/null; exit 0; fi; rm -rf \$d.part; mkdir -p \$d.part; tar -x -C \$d.part; mv \$d.part \$d'" ||
   die "could not send the code"
 
 on_server "$server" "$root/releases/$sha/deploy/on-server.sh deploy $sha $host" ||

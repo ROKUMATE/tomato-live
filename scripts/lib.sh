@@ -20,7 +20,8 @@ on_server() {
 # check_server SERVER stops with an explanation when there is no way in.
 check_server() {
   case $1 in -* | *[[:space:]]*) die "'$1' is not a server, use user@address" ;; esac
-  on_server "$1" true || die "can't log in to $1 as root or with sudo. See 'SSH fails' in docs/DEPLOY.md"
+  # Not our stdin: ssh would eat what is typed for a question that comes later.
+  on_server "$1" true </dev/null || die "can't log in to $1 as root or with sudo. See 'SSH fails' in docs/DEPLOY.md"
 }
 
 check_hostname() {

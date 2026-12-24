@@ -9,7 +9,7 @@ cd "$(dirname "$0")/.."
 
 [ $# = 1 ] || die "usage: scripts/reset-data.sh SERVER"
 check_server "$1"
-host=$(on_server "$1" "$root/current/deploy/on-server.sh hostname") || die "nothing is deployed on $1"
+host=$(on_server "$1" "$root/current/deploy/on-server.sh hostname" </dev/null) || die "nothing is deployed on $1"
 echo "This deletes ALL accounts and orders of https://$host, for good."
 printf 'Type the hostname to confirm: '
 IFS= read -r typed || true
