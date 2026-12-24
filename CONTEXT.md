@@ -27,6 +27,7 @@ Working:
 - **Skipped statuses are filled in** from the order's row (`orders.StepsSince`), because a payment, ACCEPTED and READY can commit within milliseconds. `TestEveryStepIsSent`.
 - **A snapshot is never older than its client.** Who joins while the order is being read waits for the next read.
 - **A ping is recognised by its time and its place.** The same one arrives twice, rounded differently by the channel and the hash. The time alone would drop the second of two pings in one millisecond. `TestTwoPingsInOneMillisecond`.
+- **A failed Redis subscription is repeated after a second.** go-redis connects again inside the failing call, before it has noted the new channels, so it would never subscribe to them. `TestSubscriptionThatFailsIsRepeated`.
 - **Each write to a stream has 10s, and 1s during a shutdown.** The server's timeouts are off for the route, so a client that stops reading would hold a goroutine for ever and hold up the shutdown. `TestClientWhoNeverReadsIsCut`.
 - **A finished order shows its rider without a position**, or a customer could follow the rider to the next one's home.
 - **An offer that is made is not published**, since customers can't see it. Declined and expired ones are.
