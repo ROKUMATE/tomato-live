@@ -34,9 +34,12 @@ func (f facts) statusWords() string {
 	}
 }
 
-// etaWords continues "should be with you". It is "" when nothing is on its way.
+// etaWords continues "should be with you". It is "" when nothing is on its way, and
+// while nobody can say when the kitchen starts, because the order isn't paid or
+// accepted yet.
 func (f facts) etaWords() string {
-	if f.ETASeconds == nil || orders.Status(f.order.Status).Finished() {
+	status := orders.Status(f.order.Status)
+	if f.ETASeconds == nil || status == orders.Placed || status.Finished() {
 		return ""
 	}
 	return "in about " + spell(time.Duration(*f.ETASeconds)*time.Second)
@@ -62,6 +65,9 @@ func (f facts) delayWords() string {
 	case RestaurantSlow:
 		return pick(cooking, "the restaurant is taking longer than planned", "the restaurant took longer than planned")
 	case NoRiderAvailable:
+		if status == orders.Accepted {
+			return "no rider has been assigned yet" // the search starts when the food is ready
+		}
 		return pick(f.order.RiderID == nil && !status.Finished(),
 			"it is taking longer than usual to find a free rider", "it took longer than usual to find a free rider")
 	case RidersNotResponding:
@@ -93,10 +99,9 @@ func spell(d time.Duration) string {
 
 // fill puts the facts into a text that check has passed.
 func (f facts) fill(text string) string {
-	text = placeholder.ReplaceAllString(text, "{{$1}}")
 	return strings.TrimSpace(strings.NewReplacer(
 		statusPlaceholder, f.statusWords(), etaPlaceholder, f.etaWords(), delayPlaceholder, f.delayWords(),
-	).Replace(text))
+	).Replace(canonical(text)))
 }
 
 const noOrderAnswer = "I couldn't find an order of yours yet. Once you have placed one, ask me here and I'll tell you where it is."

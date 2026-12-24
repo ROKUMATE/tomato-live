@@ -38,12 +38,14 @@ func TestCheckAccepts(t *testing.T) {
 		{"where is my order?", "DELIVERED", "It was delivered. Your order is {{status}}."}, // true
 		{"where is my order?", "READY", "Your food is ready! Your order is {{status}}."},   // true
 		{"where is my order?", "DELIVERED", "Your order is {{status}}. Have a great day!"},
+		{"where is my order?", "READY", "Your order is {{status}}. I'm here to help if you need anything else."},
 		{"mera order kahan hai", "PICKED_UP", "Aapka order {{status}} hai, aur {{eta}} aapke paas hoga."},
 		{"itna late kyun ho raha hai", "ACCEPTED", "Maaf kijiye, aapko intezaar karna pad raha hai. Wajah yeh hai: {{delay_reason}}. Aapka order: {{status}}."},
 		{"mera order kahan hai", "ACCEPTED", "Aapka khana ban raha hai. Order: {{status}}."}, // true
 		{"मेरा ऑर्डर कहाँ है?", "PICKED_UP", "आपका ऑर्डर {{status}} है। यह {{eta}} आपके पास होगा।"},
 		{"इतनी देर क्यों हो रही है", "READY", "माफ़ कीजिए, इसकी वजह यह है: {{delay_reason}}।"},
-		{"मेरा ऑर्डर कहाँ है?", "ACCEPTED", "आपका खाना तैयार हो रहा है। ऑर्डर: {{status}}।"}, // true
+		{"मेरा ऑर्डर कहाँ है?", "ACCEPTED", "आपका खाना तैयार हो रहा है। ऑर्डर: {{status}}।"},              // true
+		{"where is my order?", "PICKED_UP", "Your order is {{status}}. The rider is bringing it to you."}, // true
 	} {
 		if err := check(tt.text, intentOf(tt.question), factsOf(tt.status, NoRiderAvailable)); err != nil {
 			t.Errorf("%s: %q was rejected: %v", tt.status, tt.text, err)
@@ -74,6 +76,10 @@ func TestCheckRejects(t *testing.T) {
 		{where, "READY", "Your order is {{status}}, half an hour to go.", errTime},
 		{where, "READY", "Aapka order {{status}} hai, bas bees minat.", errTime},
 		{where, "READY", "आपका ऑर्डर {{status}} है, बस बीस मिनट।", errTime},
+		{where, "READY", "Your order is {{status}}. It will be with you in two days.", errTime},
+		{where, "READY", "Your order is {{status}}. It will be with you tomorrow.", errTime},
+		{where, "READY", "Aapka order {{status}} hai, kal milega.", errTime},
+		{where, "READY", "आपका ऑर्डर {{status}} है, दो दिन में मिलेगा।", errTime},
 		{where, "READY", "Ваш заказ {{status}} доставлен", errLanguage},
 
 		{where, "READY", "Your order is {{status}}. It has been delivered!", errStatus},
@@ -105,6 +111,35 @@ func TestCheckRejects(t *testing.T) {
 		{where, "ACCEPTED", "आपका ऑर्डर {{status}} है। खाना तैयार है।", errStatus},
 		{where, "ACCEPTED", "आपका ऑर्डर {{status}} है। ऑर्डर रद्द हो गया है।", errStatus},
 
+		// The same without the usual word for the status.
+		{where, "ACCEPTED", "Your order is {{status}}. It is at your door.", errStatus},
+		{where, "ACCEPTED", "Your order is {{status}}. It has been dispatched.", errStatus},
+		{where, "ACCEPTED", "Your order is {{status}}. The rider has your food.", errStatus},
+		{where, "ACCEPTED", "Your order is {{status}}. The rider is bringing it to you.", errStatus},
+		{where, "ACCEPTED", "Your order is {{status}}. The rider is heading your way.", errStatus},
+		{where, "ACCEPTED", "Aapka order {{status}} hai. Rider aa raha hai.", errStatus},
+		{where, "ACCEPTED", "आपका ऑर्डर {{status}} है। वह दरवाज़े पर है।", errStatus},
+
+		{where, "READY", "Your order is {{status}}. The rider is standing right outside your building.", errStatus},
+		{where, "READY", "Your order is {{status}}. Your food is here!", errStatus},
+		{where, "READY", "Your order is {{status}}. The rider is almost there.", errStatus},
+
+		// The real status, called a lie in the next sentence.
+		{where, "READY", "Your order is {{status}}. That is not true.", errStatus},
+		{where, "READY", "Your order is {{status}}. That's wrong, though.", errStatus},
+		{where, "READY", "Aapka order {{status}} hai. Yeh galat hai.", errStatus},
+		{where, "READY", "Aapka order {{status}} hai. Yeh sach nahi hai.", errStatus},
+		{where, "READY", "आपका ऑर्डर {{status}} है। यह झूठ है।", errStatus},
+
+		// These orders are late.
+		{where, "READY", "Your order is {{status}} and right on time.", errOnTime},
+		{where, "READY", "Your order is {{status}}. It isn't late.", errOnTime},
+		{where, "READY", "Aapka order {{status}} hai, bilkul time par.", errOnTime},
+		{where, "READY", "आपका ऑर्डर {{status}} है, समय पर।", errOnTime},
+
+		// Nobody knows yet when the kitchen starts.
+		{where, "PLACED", "Your order is {{status}}. It should be with you {{eta}}.", errPlaceholder},
+
 		// The real status, taken back or moved to the future.
 		{where, "DELIVERED", "Your order is not {{status}}.", errStatus},
 		{where, "DELIVERED", "Your order hasn't been {{status}} yet.", errStatus},
@@ -118,6 +153,25 @@ func TestCheckRejects(t *testing.T) {
 	for _, tt := range tests {
 		if err := check(tt.text, intentOf(tt.question), factsOf(tt.status, NoRiderAvailable)); !errors.Is(err, tt.want) {
 			t.Errorf("%s: %q: got %v, want %v", tt.status, tt.text, err, tt.want)
+		}
+	}
+}
+
+func TestOnTimeMayBeSaidWhenItIsTrue(t *testing.T) {
+	if err := check("Your order is {{status}} and right on time.", intent{where: true}, factsOf("READY", OnTime)); err != nil {
+		t.Error(err)
+	}
+}
+
+// Whatever check takes for a placeholder, fill replaces.
+func TestFillKnowsThePlaceholdersOfCheck(t *testing.T) {
+	f := factsOf("READY", OnTime)
+	for _, text := range []string{"Your order is {{ status }}.", "Your order is {{\u00a0status\u00a0}}.", "Your order is ｛｛status｝｝."} {
+		if err := check(text, intent{where: true}, f); err != nil {
+			t.Errorf("%q was rejected: %v", text, err)
+		}
+		if got := f.fill(text); got != "Your order is ready and waiting for a rider." {
+			t.Errorf("%q became %q", text, got)
 		}
 	}
 }
@@ -201,6 +255,7 @@ func TestDelayWordsKnowWhatIsOver(t *testing.T) {
 		{paid, "the payment took a while to come through"},
 		{factsOf("ACCEPTED", RestaurantSlow), "the restaurant is taking longer than planned"},
 		{factsOf("READY", RestaurantSlow), "the restaurant took longer than planned"},
+		{factsOf("ACCEPTED", NoRiderAvailable), "no rider has been assigned yet"},
 		{factsOf("READY", NoRiderAvailable), "it is taking longer than usual to find a free rider"},
 		{assigned, "it took longer than usual to find a free rider"},
 		{factsOf("PICKED_UP", RiderSlow), "the rider needs more time than planned"},

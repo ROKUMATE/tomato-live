@@ -89,7 +89,7 @@ Working:
 - **A rider who never pings disappears from `GET` after 60s**, when the sweeper takes them out of `geo:riders`. The ETA is then that of a rider whose position nobody knows. A stream that is already open keeps the last position.
 - **The ETA of an order notices the rider's other order up to 5s late**, with the next read, because nobody publishes to it.
 - **While Redis hangs, a status change can take 1s longer**: publishing waits that long before it gives up.
-- **The checker guards statuses, numbers and times.** Another false claim, such as a promised refund, is forbidden only by the prompt. Statuses are recognised in English, Hindi and Hinglish. Other scripts are thrown away, but not other languages in Latin letters.
+- **The checker guards statuses, numbers, times, and "on time" about a late order.** Another false claim, such as a promised refund, is forbidden only by the prompt. Statuses are recognised in English, Hindi and Hinglish. Other scripts are thrown away, but not other languages in Latin letters.
 - **Anybody can use up the daily limit** of the model. Then everybody gets templates until midnight UTC.
 - **The delay report looks at every candidate of 24 hours for every page**, 5,000 at most.
 - Streams aren't limited per user, and an open one doesn't end when its token expires. Rate limits come with section 11.
