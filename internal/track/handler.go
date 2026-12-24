@@ -39,6 +39,12 @@ func (h *Hub) Track(w http.ResponseWriter, r *http.Request) {
 		respond.Error(ctx, w, err)
 		return
 	}
+	c, leave, ok := h.join(id)
+	if !ok {
+		respond.Error(ctx, w, errClosing)
+		return
+	}
+	defer leave()
 	// Both limits of the server count from the start of the request. When the one
 	// for reading passes, it cancels the request as well.
 	stream := http.NewResponseController(w)
@@ -46,12 +52,6 @@ func (h *Hub) Track(w http.ResponseWriter, r *http.Request) {
 		respond.Error(ctx, w, fmt.Errorf("start a stream: %w", err))
 		return
 	}
-	c, leave, ok := h.join(id)
-	if !ok {
-		respond.Error(ctx, w, errClosing)
-		return
-	}
-	defer leave()
 	defer context.AfterFunc(h.closing, func() { _ = stream.SetWriteDeadline(time.Now().Add(shutdownTimeout)) })()
 
 	w.Header().Set("Content-Type", "text/event-stream")

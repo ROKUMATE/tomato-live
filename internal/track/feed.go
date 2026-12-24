@@ -109,9 +109,10 @@ func (f *feed) step(ctx context.Context, moved *riders.Position, changed bool) (
 	return nil
 }
 
-// see takes a position, unless we know a later one.
+// see takes a position that is newer than the one we know. The same ping comes
+// twice, from the channel and from the hash, and rounded differently.
 func (f *feed) see(at *riders.Position) {
-	if at != nil && (f.at == nil || !at.SeenAt.Before(f.at.SeenAt)) {
+	if at != nil && (f.at == nil || at.SeenAt.After(f.at.SeenAt)) {
 		f.at = at
 	}
 }
