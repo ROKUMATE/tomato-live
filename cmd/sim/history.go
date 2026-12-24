@@ -19,6 +19,8 @@ type history struct {
 	capacity map[string]int    // by rider
 	orders   map[string]*order // by id
 	offers   []*offer
+	trips    []*trip // of the orders whose customers follow them
+	pings    []ping
 	mistakes []violation // answers that can't be right on their own
 }
 

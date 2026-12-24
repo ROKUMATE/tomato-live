@@ -33,8 +33,9 @@ const (
 
 // api calls the server, and remembers how long every call took.
 type api struct {
-	base string
-	http *http.Client
+	base    string
+	http    *http.Client
+	streams *http.Client // without a time limit
 
 	mu    sync.Mutex
 	took  map[string][]time.Duration // by endpoint, answered calls only
@@ -46,7 +47,7 @@ func newAPI(base string, parallel int) *api {
 	transport.MaxIdleConns, transport.MaxIdleConnsPerHost = parallel, parallel
 	return &api{
 		base: strings.TrimRight(base, "/"),
-		http: &http.Client{Timeout: timeout, Transport: transport},
+		http: &http.Client{Timeout: timeout, Transport: transport}, streams: &http.Client{Transport: transport},
 		took: map[string][]time.Duration{}, codes: map[int]int{},
 	}
 }

@@ -49,6 +49,9 @@ It knows the server by its HTTP API only, so it runs against a deployment too. I
 | `duplicate_create`, `one_order_for_two_creates` | Idempotent creation is broken |
 | `late_accept_won` | An accept 31s after the offer was seen got a 200 |
 | `wrong_status`, `wrong_rider` | At the end the server says something else than it told us during the run |
+| `missed_status`, `status_out_of_order` | A customer who follows their order did not see every status once, in order |
+| `no_location` | A rider moved and pinged, and the follower saw no location within 5s |
+| `no_stream`, `stream_ended_early`, `stream_not_ended` | The stream did not open, closed before the last status, or stayed open after it |
 | `unexpected_answer` | A request got a status it should not get. The detail has the answer |
 
 What to read besides the result:
