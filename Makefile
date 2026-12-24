@@ -6,13 +6,16 @@ BASE_URL ?= http://localhost:8080
 RACE_COUNT ?= 20
 BIN      := $(CURDIR)/bin
 COMPOSE  := docker compose
+PROD     := SITE_HOST=localhost docker compose -p tomato-prod -f docker-compose.yml -f docker-compose.prod.yml
+# The commit, for /healthz.
+export VERSION ?= $(shell git describe --always --abbrev=40 --exclude='*' --dirty)
 
 GOLANGCI_LINT_VERSION := v2.16.0
 SQLC_VERSION          := v1.31.1
 GOLANGCI_LINT := $(BIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 SQLC          := $(BIN)/sqlc-$(SQLC_VERSION)
 
-.PHONY: help dev down logs test race lint contract sim build generate generate-check
+.PHONY: help dev down logs prod prod-down test race lint shellcheck contract sim build generate generate-check
 
 help: ## List the commands
 	@awk -F':.*## ' '/^[a-z-]+:.*## / {printf "  make %-15s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
@@ -26,6 +29,16 @@ down: ## Stop the dev stack (data is kept)
 
 logs: ## Follow the app's logs
 	$(COMPOSE) logs --follow app
+
+# The certificate comes from an authority that Caddy makes up. Its root goes to a file
+# for SSL_CERT_FILE, so that nobody has to install it.
+prod: .env ## The production stack on this machine, at https://localhost
+	$(PROD) up --build --detach --wait
+	@mkdir -p $(BIN); $(PROD) cp caddy:/data/caddy/pki/authorities/local/root.crt $(BIN)/caddy-root.crt
+	@echo "Check it with:  SSL_CERT_FILE=$(BIN)/caddy-root.crt scripts/verify-live.sh https://localhost"
+
+prod-down: ## Stop the local production stack and delete its data
+	$(PROD) down --volumes
 
 # First run only: random secrets, kept out of git.
 .env:
@@ -47,6 +60,9 @@ race: ## Dispatch race tests, 20 times (RACE_COUNT=n changes that)
 lint: $(GOLANGCI_LINT) ## golangci-lint, and no now() in SQL
 	$(GOLANGCI_LINT) run ./...
 	@if grep -rniE '\bnow\(\)|current_timestamp' db --include='*.sql'; then echo "lint: use clock_timestamp() instead"; exit 1; fi
+
+shellcheck: ## Check the scripts (needs shellcheck)
+	shellcheck -x scripts/*.sh deploy/*.sh test/deploy/*.sh test/deploy/swapon
 
 contract: ## Black-box tests against BASE_URL
 	BASE_URL=$(BASE_URL) go test -tags contract -count=1 -v ./test/contract/...

@@ -1,7 +1,9 @@
 services:
   app:
     image: tomato-live
-    build: .
+    build:
+      context: .
+      args: {VERSION: "${VERSION:-dev}"}
     init: true
     restart: unless-stopped
     environment: &app-env

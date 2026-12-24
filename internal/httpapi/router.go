@@ -19,6 +19,8 @@ import (
 
 // Deps is what the routes need.
 type Deps struct {
+	// Version is the commit that is running, for /healthz.
+	Version  string
 	Auth     *auth.Service
 	Orders   *orders.Service
 	Payments *payments.Service
@@ -42,7 +44,7 @@ func NewRouter(d Deps) *chi.Mux {
 	r.NotFound(notFound)
 	r.MethodNotAllowed(methodNotAllowed)
 
-	r.Get("/healthz", healthz)
+	r.Get("/healthz", healthz(d.Version))
 	r.Get("/readyz", readyz(d.Ready))
 	mountDocs(r)
 

@@ -20,9 +20,12 @@ type Dependency struct {
 }
 
 // healthz says the process is up. It checks nothing else, so that a database
-// outage doesn't get the process restarted.
-func healthz(w http.ResponseWriter, r *http.Request) {
-	respond.JSON(r.Context(), w, http.StatusOK, map[string]string{"status": "ok"})
+// outage doesn't get the process restarted. A deployment finds out from the version
+// whether the new code is running.
+func healthz(version string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		respond.JSON(r.Context(), w, http.StatusOK, map[string]string{"status": "ok", "version": version})
+	}
 }
 
 // readyz says whether every dependency answers.

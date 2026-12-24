@@ -6,6 +6,8 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -43,17 +45,29 @@ type stream struct {
 // follow connects like a browser does, which can only put its token in the URL.
 func follow(t *testing.T, order, token string) *stream {
 	t.Helper()
-	req, err := http.NewRequestWithContext(t.Context(), "GET", baseURL+"/api/orders/"+order+"/track?access_token="+token, nil)
+	s, err := followWith(t, &http.Client{}, order, token)
 	if err != nil {
 		t.Fatal(err)
 	}
-	res, err := (&http.Client{}).Do(req) // no time limit
+	return s
+}
+
+// followWith is follow for any goroutine. client must not have a time limit.
+func followWith(t *testing.T, client *http.Client, order, token string) (*stream, error) {
+	req, err := http.NewRequestWithContext(t.Context(), "GET", baseURL+"/api/orders/"+order+"/track?access_token="+token, nil)
 	if err != nil {
-		t.Fatal("can't connect to the stream") // the error has the token in it
+		return nil, errors.New("bad URL")
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		if inner := errors.Unwrap(err); inner != nil {
+			err = inner // the outer one has the URL in it, and so the token
+		}
+		return nil, fmt.Errorf("can't connect to the stream: %w", err)
 	}
 	t.Cleanup(func() { _ = res.Body.Close() })
 	if kind := res.Header.Get("Content-Type"); res.StatusCode != http.StatusOK || !strings.HasPrefix(kind, "text/event-stream") {
-		t.Fatalf("got %d, %s", res.StatusCode, kind)
+		return nil, fmt.Errorf("got %d, %s", res.StatusCode, kind)
 	}
 	s := &stream{t: t, events: make(chan trackEvent, 1000)}
 	go func() {
@@ -76,7 +90,7 @@ func follow(t *testing.T, order, token string) *stream {
 			}
 		}
 	}()
-	return s
+	return s, nil
 }
 
 // next returns the next event of a kind. It fails when another status comes first.
