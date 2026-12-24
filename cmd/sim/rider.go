@@ -29,6 +29,7 @@ type rider struct {
 	stops []stop            // where they still have to go
 	open  map[string]*offer // the offers in the last poll, by id
 	tardy []tardy
+	last  *point // where the ping before was sent from
 	poll  moment // when the last poll that was answered was sent
 }
 
@@ -87,8 +88,16 @@ func (r *rider) work(online func(), stop <-chan struct{}) {
 }
 
 func (r *rider) ping() {
-	req := request{endpoint: epLocation, ids: []string{r.ID}, token: r.Token, body: r.at}
-	r.sim.expect(req, "", r.ID, []answer{r.sim.api.send(req)}, http.StatusOK)
+	h, at := r.sim.h, r.at
+	req := request{endpoint: epLocation, ids: []string{r.ID}, token: r.Token, body: at}
+	p := ping{rider: r.ID, sent: r.sim.now(), at: at, moved: r.last == nil || *r.last != at}
+	a := r.sim.api.send(req)
+	if r.sim.expect(req, "", r.ID, []answer{a}, http.StatusOK) {
+		r.last = &at
+		if a.tries == 1 { // of a repeated one we can't tell when it arrived
+			h.update(func() { h.pings = append(h.pings, p) })
+		}
+	}
 }
 
 // look polls the offers, and decides about the new ones.

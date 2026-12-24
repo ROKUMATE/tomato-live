@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
@@ -65,6 +66,10 @@ type sim struct {
 		creates, webhooks, accepts int
 	}
 	restaurants, customers []account
+	// The customers who follow their orders, until stopFollowing.
+	following     sync.WaitGroup
+	followers     context.Context
+	stopFollowing context.CancelFunc
 }
 
 func (s *sim) now() moment { return time.Since(s.start) }
@@ -77,6 +82,8 @@ func (s *sim) dice(stream uint64) *rand.Rand {
 
 // simulate runs the whole thing. It fails only when it could not start.
 func (s *sim) simulate() error {
+	s.followers, s.stopFollowing = context.WithCancel(context.Background())
+	defer s.stopFollowing()
 	riders, err := s.createActors()
 	if err != nil {
 		return err
@@ -106,7 +113,20 @@ func (s *sim) simulate() error {
 	close(stop)
 	working.Wait()
 	s.askForOrders()
+	s.waitForFollowers()
 	return nil
+}
+
+// waitForFollowers lets the streams of delivered orders end by themselves.
+func (s *sim) waitForFollowers() {
+	done := make(chan struct{})
+	go func() { s.following.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(lastEvents):
+	}
+	s.stopFollowing()
+	<-done
 }
 
 // createActors makes everybody in one call, so that the server treats them as one
@@ -207,6 +227,9 @@ func (s *sim) place(number int, dice *rand.Rand) {
 		return
 	}
 	o := s.h.created(number, ids...)
+	if dice.Float64() < s.followRate {
+		s.follow(s.followers, o.id, customer.Token) // before the payment, to see every status
+	}
 
 	pay := s.payment(o.id, number, total)
 	paid := s.expect(pay, o.id, "", s.api.both(pay, s.twice(dice, &s.repeats.webhooks)), http.StatusOK)

@@ -86,6 +86,17 @@ func (s *sim) report(w io.Writer) bool {
 	row("  it had to wait for a rider", waited)
 	row("accept", accepted)
 	line("  As riders see it. They poll every %v, so up to %v of each time is not the server's.", pollEvery, pollEvery+stepEvery)
+	events, gaps := map[string]int{}, 0
+	for _, t := range h.trips {
+		gaps += len(t.gaps)
+		for _, e := range t.events {
+			events[e.kind]++
+		}
+	}
+	line("\nTRACKING %d orders followed by their customers, %d statuses, %d locations and %d ETAs seen, %d connections lost",
+		len(h.trips), events["snapshot"]+events["status"], events["location"], events["eta"], gaps)
+	line(columns, "  FROM PING TO", "count", "p50", "p95", "max")
+	row("location event", h.pingToEvent())
 	line("\n"+columns, "RESPONSE TIME", "count", "p50", "p95", "max")
 	for _, endpoint := range sortedKeys(s.api.took) {
 		row(endpoint, s.api.took[endpoint])

@@ -25,6 +25,7 @@ type options struct {
 	orders, riders, capacity, kitchens int
 	duration, wait                     time.Duration
 	ignoreRate, lateRate, speed        float64
+	followRate                         float64
 	seed                               uint64
 	near                               point
 }
@@ -42,7 +43,7 @@ func main() {
 	}
 	s := &sim{
 		options: o, run: strconv.FormatUint(rand.Uint64(), 36), //nolint:gosec // not a secret
-		start: time.Now(), api: newAPI(o.baseURL, 2*o.riders+100), h: newHistory(),
+		start: time.Now(), api: newAPI(o.baseURL, 2*o.riders+100+int(o.followRate*float64(o.orders))), h: newHistory(),
 	}
 	if err := s.simulate(); err != nil {
 		log.Fatal(err)
@@ -64,6 +65,7 @@ func parse(args []string) (options, error) {
 	f.DurationVar(&o.wait, "wait", 10*time.Minute, "how long to wait for the last deliveries after the last order")
 	f.Float64Var(&o.ignoreRate, "ignore-rate", 0.1, "share of offers that riders don't answer")
 	f.Float64Var(&o.lateRate, "late-rate", 0.05, "share of offers that riders accept after their 30 seconds")
+	f.Float64Var(&o.followRate, "follow", 0.1, "share of orders whose customers follow them live")
 	f.Float64Var(&o.speed, "speed", 25, "how fast riders move, in metres per second")
 	f.Uint64Var(&o.seed, "seed", 0, "repeats the choices of an earlier run, though not its timing; 0 picks one")
 	f.Func("near", "centre of the city as lat,lng (default 12.9716,77.5946)", func(v string) error {
@@ -90,6 +92,8 @@ func parse(args []string) (options, error) {
 		return o, errors.New("duration, wait and speed must be positive")
 	case o.ignoreRate < 0 || o.lateRate < 0 || o.ignoreRate+o.lateRate >= 1:
 		return o, errors.New("ignore-rate and late-rate must be shares that add up to less than 1")
+	case o.followRate < 0 || o.followRate > 1:
+		return o, errors.New("follow must be a share")
 	}
 	return o, nil
 }
