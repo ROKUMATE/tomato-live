@@ -14,10 +14,11 @@ Backend for a food-delivery dispatcher, in Go. One binary; Postgres holds the tr
 |---|---|
 | `make dev` | Build and start app, Postgres and Redis in Docker; creates `.env` on first run |
 | `make test` | All Go tests with `-race`. Real Postgres and Redis through testcontainers |
-| `make race` | Dispatch race tests, `-race -count=20` |
+| `make race` | Dispatch race tests, `-race -count=20`, with the bonus features on. `FLAGS=off` turns them off |
 | `make lint` | golangci-lint, plus the `now()` ban in `db/` |
 | `make contract` | Black-box tests in `test/contract` against `BASE_URL` (default `http://localhost:8080`). |
-| `make sim` | Simulator against `BASE_URL`, flags in `ARGS="--riders 100 --orders 300"`. Exits 1 on a double assignment, an overloaded rider, a lost order, a follower who misses something, or a 5xx |
+| `make sim` | Simulator against `BASE_URL`, flags in `ARGS="--riders 100 --orders 300"`. Exits 1 on a double assignment, an overloaded rider, a lost order, a follower who misses something, a wrong batch, or a 5xx. `--clusters` sends bursts from a few restaurants |
+| `scripts/demo-{ratelimit,batching,surge}.sh BASE_URL` | Shows one bonus feature on any deployment, in under a minute |
 | `make build` | `bin/tomato` and `bin/sim` |
 | `make prod` | The production stack here, at `https://localhost` with Caddy's own certificate. `make prod-down` deletes it with its data |
 | `make shellcheck` | All scripts |
@@ -34,6 +35,7 @@ Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` together to run the tests without D
 - `orders.status` changes only through `orders.Transition`.
 - Money is `money.Money` (whole paise). No float arithmetic.
 - Expiry uses `clock_timestamp()`, never `now()`, and never the Go clock.
+- Batching and surge change only which riders are looked at, and in what order. Never the locks, the capacity guard or `one_live_offer`.
 - Publish (Redis pub/sub) only after the transaction commits.
 - Every error goes through the one envelope: return or write a `respond.APIError`. Never call `http.Error`.
 - The caller's id and role come from the JWT (`auth.PrincipalFrom`), never from a body, query or model output.

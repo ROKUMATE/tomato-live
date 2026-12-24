@@ -80,7 +80,7 @@ scripts/set-llm-key.sh $SERVER
 
 ### 7. An admin account (optional)
 
-Only an admin can open `GET /api/ops/delays`. Choose a password of at least 12 characters, and type both lines on the server, so that they stay out of your laptop's history:
+Only an admin can open `GET /api/ops/delays` and `GET /api/ops/surge`. Choose a password of at least 12 characters, and type both lines on the server, so that they stay out of your laptop's history:
 
 ```sh
 ssh -t $SERVER 'sudo nano /opt/tomato/.env'     # ADMIN_EMAIL=...  and  ADMIN_PASSWORD=...
@@ -95,7 +95,7 @@ Put the password in single quotes: `ADMIN_PASSWORD='...'`. Otherwise a `$` in it
 scripts/verify-live.sh https://$SITE
 ```
 
-- [ ] `All 7 checks passed`, after about 12 minutes. It runs the contract tests, the judges' load (100 riders, 300 orders in 2 minutes), looks at live events, holds 300 streams open for a minute, and tries the ports that must be closed.
+- [ ] `All 10 checks passed`, after about 13 minutes. It runs the contract tests, the judges' load (100 riders, 300 orders in 2 minutes), shows the three bonus features, looks at live events, holds 300 streams open for a minute, and tries the ports that must be closed.
 
 Restart the server once more, and see that it comes back by itself:
 
@@ -178,8 +178,20 @@ The end of the output is below the line of the check, and all of it in the folde
 | Contract tests: `is EVAL_MODE on?` | `.env` on the server, then deploy again |
 | Contract tests: every webhook is a 401 | `WEBHOOK_SECRET` in `.env`, or the clock of the server: `ssh $SERVER timedatectl` |
 | Simulator | `first offer` above 2s: the server is too slow or too far away. Use a bigger one before you change any code |
+| Demo: … | It says what it expected. `Is … off on this server?`: see "Turning a feature off" |
 | Track events, or streams | Something between you and the server collects data: a proxy, a VPN, Cloudflare |
 | A port is open | Something other than Caddy publishes it: `ssh $SERVER 'sudo docker ps'`. Close it in the cloud firewall at once |
+
+### Turning a feature off
+
+If a bonus feature disturbs the main flow, turn it off without a new version: add `RATE_LIMIT=false`, `BATCHING=false` or `SURGE=false` to `/opt/tomato/.env`, and deploy the same commit again. That takes a minute. The demo and the contract test of that feature then fail, and nothing else.
+
+```sh
+ssh -t $SERVER 'sudo nano /opt/tomato/.env'
+scripts/deploy.sh $SERVER $SITE
+```
+
+Too many 429s for testers who share one address? `/api/auth/*` allows 60 per minute and address, and `/api/eval/actors` 120. The limits are in `internal/ratelimit/ratelimit.go`.
 
 ## Taking it down
 

@@ -13,11 +13,11 @@ Checks a running server the way the judges will: over HTTP only.
 2. Check it is up: `curl -fsS "$BASE_URL/readyz"`. If it isn't, and the target is localhost, run `make dev`. If it still isn't, stop and say so. Don't report results for a server you couldn't reach.
    Check that it is ours: `/healthz` must answer `{"status":"ok","version":"<commit>"}`, and the version tells you which code you are testing. Something else may be on port 8080; then use `APP_PORT=18080 make dev`.
    The target needs `EVAL_MODE=true`, `MOCK_PAYMENTS=true`, and `WEBHOOK_SECRET` as in the brief (or pass the same `WEBHOOK_SECRET` to `make contract`).
-3. Run `make contract BASE_URL=<target>` and keep the full output. It takes about two minutes: G2 runs the simulator first, and then M3, M4 and M5 wait for the brief's real 30 and 60 seconds, and for a quiet stream.
+3. Run `make contract BASE_URL=<target>` and keep the full output. It takes about two minutes. The three `Bonus_...` tests need `RATE_LIMIT`, `BATCHING` and `SURGE` on, which is the default. G2 runs the simulator first, and then M3, M4 and M5 wait for the brief's real 30 and 60 seconds, and for a quiet stream.
 
 ## Report
 
-One row per requirement, in brief order: M1 to M7, the contract endpoints, the test hooks, G1, G2.
+One row per requirement, in brief order: M1 to M7, the contract endpoints, the test hooks, G1, G2, then the bonus features.
 
 | Requirement | Result | Evidence |
 |---|---|---|

@@ -2,7 +2,7 @@
 
 Backend that assigns food orders to the nearest free rider and streams the delivery live. Go, PostgreSQL 16, Redis 7.
 
-Everything that the brief requires works: accounts, orders, payments, rider locations, dispatch, live tracking and support. There is no frontend yet. See [CONTEXT.md](CONTEXT.md).
+Everything that the brief requires works: accounts, orders, payments, rider locations, dispatch, live tracking and support. So do three [bonus features](#bonus-features): rate limits, batching and surge. There is no frontend yet. See [CONTEXT.md](CONTEXT.md).
 
 ## Run it
 
@@ -86,6 +86,20 @@ So orders left over from one test don't take the riders of the next, and riders 
 
 If your `.env` is from before orders existed, copy `WEBHOOK_SECRET`, `EVAL_MODE` and `MOCK_PAYMENTS` into it from `.env.example`.
 
+## Bonus features
+
+Each has a flag in `.env`, on unless it says `false`, and a script that shows it on any deployment with `EVAL_MODE=true`, in under a minute:
+
+| Feature | Flag | See it |
+|---|---|---|
+| **Rate limits** per account and per IP address. 429 with `Retry-After`, and `RateLimit-*` headers on every limited route | `RATE_LIMIT` | `scripts/demo-ratelimit.sh http://localhost:8080` |
+| **Batching**: a rider who is about to fetch an order also gets the next one from that restaurant, if the customers are close to each other and the rider is hardly further away than the nearest one. The ETA counts it as one trip | `BATCHING` | `scripts/demo-batching.sh http://localhost:8080` |
+| **Surge**: where orders wait and riders are scarce, riders up to 12 km away are asked instead of 8 | `SURGE` | `scripts/demo-surge.sh http://localhost:8080` |
+
+Offers and orders say `batched_with`, offers also `surge` and `surge_ratio`. Admins see the whole map at `GET /api/ops/surge`. The exact rules and numbers are in [ARCHITECTURE.md](docs/ARCHITECTURE.md), section 11.
+
+Behind a proxy of your own, set `TRUSTED_PROXY=true`, or everybody shares the proxy's limit. Never set it without one: clients could then choose the address they are counted by.
+
 ## Simulate a busy evening
 
 With the server running:
@@ -93,11 +107,12 @@ With the server running:
 ```sh
 make sim                                                # 200 orders, 100 moving riders, 2 minutes
 make sim ARGS="--riders 100 --orders 300 --speed 200"   # more orders than the riders can carry at once
+make sim ARGS="--riders 60 --orders 300 --clusters"      # bursts from a few restaurants, for batching
 make sim BASE_URL=https://example.com                   # any deployment with EVAL_MODE=true
 make sim ARGS=-h                                        # all flags
 ```
 
-Riders ping every 5 seconds, poll their offers every second, accept, ride to the restaurant and on to the customer. Some ignore an offer or accept it too late, and some requests are sent twice at once. One customer in ten follows their order live. The simulator (`cmd/sim`) uses only the public API, and checks what the server told it: no order for two riders, nobody over capacity, no order lost, no duplicate order, and every follower sees every status in order and the rider move. It prints response times and exits with 1 if anything is wrong. For a deployment with a webhook secret of its own, set `WEBHOOK_SECRET`.
+Riders ping every 5 seconds, poll their offers every second, accept, ride to the restaurant and on to the customer. Some ignore an offer or accept it too late, and some requests are sent twice at once. One customer in ten follows their order live. The simulator (`cmd/sim`) uses only the public API, and checks what the server told it: no order for two riders, nobody over capacity, no order lost, no duplicate order, and every follower sees every status in order and the rider move. It prints response times and every 5xx with its request id, and exits with 1 if anything is wrong. For a deployment with a webhook secret of its own, set `WEBHOOK_SECRET`.
 
 ## Deploy it
 
@@ -117,7 +132,7 @@ Needs Go; the right version downloads itself.
 
 ```sh
 make test    # real Postgres and Redis in containers, with the race detector
-make race    # dispatch against its races, 20 times
+make race    # dispatch against its races, 20 times (FLAGS=off: without the bonus features)
 make lint
 make contract BASE_URL=http://localhost:8080   # what the brief asks for, against a running server
 make help    # everything else
