@@ -139,7 +139,17 @@ deploy() {
   local env
   env=$(inside sha256sum /opt/tomato/.env)
   commit "second release"
+  local visitors follower
+  watch_site & visitors=$!
+  # An open stream must not hold Caddy up. The token goes in a header, not in the log.
+  site "/api/orders/$(cat "$work/order")/track" -N --max-time 600 -H "Authorization: Bearer $(cat "$work/token")" >/dev/null 2>&1 & follower=$!
   exits 0 deploy-second "$clone/scripts/deploy.sh" "$server" "$host"
+  sleep 2
+  kill "$visitors" "$follower" 2>/dev/null || true
+  wait "$visitors" "$follower" 2>/dev/null || true
+  local gap
+  gap=$(longest_gap)
+  if [ "$gap" -le 5 ]; then ok "the site was away for at most ${gap}s during a deploy"; else bad "the site was away for ${gap}s during a deploy"; fi
   want "the second commit runs" "$(sha)" "$(running)"
   same_order "after the second deploy"
   want ".env is for root only" "600 root" "$(inside stat -c '%a %U' /opt/tomato/.env)"
@@ -148,6 +158,16 @@ deploy() {
   exits 0 deploy-again "$clone/scripts/deploy.sh" "$server" "$host"
   ports
 }
+
+# watch_site notes the second of every good answer, longest_gap reads that.
+watch_site() {
+  : >"$work/answers"
+  while :; do
+    if site /readyz >/dev/null 2>&1; then date +%s >>"$work/answers"; fi
+    sleep 0.3
+  done
+}
+longest_gap() { awk 'NR > 1 && $1 - last > gap { gap = $1 - last } { last = $1 } END { print NR < 10 ? 999 : gap + 0 }' "$work/answers"; }
 
 ports() {
   local port got
@@ -169,6 +189,32 @@ broken_deploy() {
   git -C "$clone" reset -q --hard HEAD~1
 }
 
+# lose_connection cuts SSH while a release starts that never gets ready. Nobody is
+# there to help, so the server has to go back by itself.
+lose_connection() {
+  local good new pid i
+  good=$(running)
+  commit lost-connection
+  new=$(sha)
+  "$clone/scripts/deploy.sh" "$server" "$host" >"$work/deploy-lost-connection.log" 2>&1 </dev/null &
+  pid=$!
+  for i in $(seq 300); do
+    if grep -q '==> Starting' "$work/deploy-lost-connection.log"; then break; fi
+    sleep 1
+  done
+  sleep 3
+  inside pkill -9 -f 'sshd: root@notty' || bad "there was no connection to cut"
+  wait "$pid" || true
+  for i in $(seq 100); do
+    if inside grep -q 'which is running again' /opt/tomato/last-run.log; then break; fi
+    sleep 2
+  done
+  want "lost connection: the release was really tried" 1 "$(inside grep -c "Starting ${new:0:12}" /opt/tomato/last-run.log)"
+  want "lost connection: the good commit runs" "$good" "$(running)"
+  same_order "lost connection"
+  git -C "$clone" reset -q --soft HEAD~1
+}
+
 broken() {
   printf 'package main\n\nfunc {\n' >"$clone/cmd/tomato/broken.go"
   broken_deploy does-not-compile "the build failed"
@@ -181,6 +227,7 @@ broken() {
   printf -- '-- +goose Up\nCREATE TABLE later (id int);\n' >"$clone/db/migrations/00099_later.sql"
   sed -i.bak 's/return rdb.Ping(ctx).Err()/return errors.New("broken on purpose")/' "$clone/cmd/tomato/main.go"
   rm "$clone/cmd/tomato/main.go.bak"
+  lose_connection
   broken_deploy never-ready "went back to"
   want "the new schema stays" "later" "$(sql "SELECT tablename FROM pg_tables WHERE tablename = 'later'")"
 

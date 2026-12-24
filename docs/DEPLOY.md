@@ -142,7 +142,7 @@ ssh $SERVER 'sudo docker logs tomato-caddy-1 2>&1 | grep -i -E "acme|certificate
 | `Permission denied (publickey)` | Wrong user (`root`, `ubuntu`, `debian`…) or wrong key. Another key or port: `export SSH_OPTS='-i ~/.ssh/other -p 2222'`, which all scripts use |
 | `REMOTE HOST IDENTIFICATION HAS CHANGED` | Normal if you rented a new server with an old address: `ssh-keygen -R <address>`. Otherwise stop and find out why |
 | `sudo: a password is required` | The scripts need `root`, or a user with `sudo` without a password |
-| It stops in the middle of a deploy | Run `deploy.sh` again. It starts over with the same commit, and only one can run at a time |
+| It stops in the middle of a deploy | The server finishes without you, or goes back. Its output is in `/opt/tomato/last-run.log`. Then run `deploy.sh` again; it says `another deployment is running` until the first one is done |
 
 Locked out for good: use the console on the provider's website.
 

@@ -10,6 +10,7 @@
 # /opt/tomato/.env              secrets, made here and never sent anywhere
 # /opt/tomato/releases/<sha>    code, compose files and Caddyfile of a release
 # /opt/tomato/current           link to the release that runs
+# /opt/tomato/last-run.log      output of the last command, also if the connection broke
 set -euo pipefail
 
 root=/opt/tomato
@@ -81,6 +82,17 @@ runs() {
   return 1
 }
 
+# start SHA replaces one part after the other. A single "up" for everything takes Caddy
+# away first and brings it back last, so nobody would hold requests while the app is
+# replaced. The migration has run already, so --no-deps leaves it out.
+start() {
+  local part
+  for part in "postgres redis" app caddy; do
+    # shellcheck disable=SC2086 # a list of services
+    compose "$1" up --detach --wait --wait-timeout 180 --quiet-pull --no-deps $part || return 1
+  done
+}
+
 deploy() {
   local sha=$1 host=$2 previous
   previous=$(current)
@@ -94,7 +106,7 @@ deploy() {
   compose "$sha" run --rm -T migrate || die "the migration failed. The app was not changed"
 
   say "Starting ${sha:0:12}"
-  if compose "$sha" up --detach --wait --wait-timeout 180 --quiet-pull && runs "$sha"; then
+  if start "$sha" && runs "$sha"; then
     set_setting SITE_HOST "$host"
     ln -sfn "$root/releases/$sha" "$root/current"
     clean_up "$sha" "$previous"
@@ -112,7 +124,7 @@ deploy() {
   say "Going back to ${previous:0:12}"
   # Without the migration: the old one would not know the new schema. That is why a
   # migration must leave a schema that the release before can work with.
-  if compose "$previous" up --detach --wait --wait-timeout 180 --no-deps postgres redis app caddy && runs "$previous"; then
+  if start "$previous" && runs "$previous"; then
     die "went back to ${previous:0:12}, which is running again"
   fi
   die "GOING BACK FAILED TOO. The server is down"
@@ -168,6 +180,9 @@ mkdir -p "$root/releases"
 if [ "${1:-}" != hostname ]; then
   exec 9>"$root/.lock"
   flock --nonblock 9 || die "another deployment is running"
+  # When the connection breaks, writing to it would end this script half way, with a
+  # broken release running or none at all. tee -p goes on without the connection.
+  exec > >(umask 077 && exec tee -p "$root/last-run.log" 9>&-) 2>&1
 fi
 case ${1:-} in
   deploy) deploy "$2" "$3" ;;

@@ -2,6 +2,9 @@
 # renews it. For localhost and *.internal it uses a certificate authority of its own.
 {
 	admin off
+	# A deployment replaces this container too. An open stream would hold it up until
+	# Docker kills it after 10s, and all that time nobody could connect.
+	grace_period 1s
 
 	# Every line that Caddy logs goes through this one logger, errors as well as
 	# requests. The query must never be in it, because /api/orders/{id}/track takes a

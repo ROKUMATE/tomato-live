@@ -175,6 +175,7 @@ func TestCheckRejectsPromises(t *testing.T) {
 		},
 		"calls": {
 			"The rider will call you.", "You'll get a call soon.", "Someone will phone you.", "I have contacted the restaurant.", "I'll reach out to the rider.", "We'll be in touch.", "I've asked the rider to hurry.",
+			"I'll ask the restaurant to hurry.", "I'll let the restaurant know.", "I've let the rider know.", "I'll let them know.", "I'll remind the rider.", "I'll speed things up.",
 			"Rider aapko call karega.", "Hum aapko phone karenge.", "Main restaurant se sampark karta hoon.", "Main restaurant se baat karta hoon.",
 			"राइडर आपको कॉल करेगा।", "हम आपको फ़ोन करेंगे।", "मैं रेस्टोरेंट से संपर्क कर रहा हूँ।", "मैं रेस्टोरेंट से बात करता हूँ।",
 		},
@@ -184,12 +185,12 @@ func TestCheckRejectsPromises(t *testing.T) {
 			"आपको रिफंड मिलेगा।", "आपके पैसे वापस मिल जाएंगे।", "हम रकम लौटा देंगे।",
 		},
 		"compensation": {
-			"We'll compensate you.", "Here is a voucher for you.", "You'll get a discount.", "We'll make it up to you.", "Your next meal is on us.", "We've added credits to your account.", "Enjoy a free dessert.", "We will waive the fee.",
+			"We'll compensate you.", "Here is a voucher for you.", "You'll get a discount.", "We'll make it up to you.", "Your next meal is on us.", "We've added credits to your account.", "Enjoy a free dessert.", "We will waive the fee.", "We'll send you a replacement.",
 			"Aapko muavza milega.", "Aapko chhoot milegi.", "Agla khana muft hoga.",
 			"आपको मुआवज़ा मिलेगा।", "आपको अगली बार छूट मिलेगी।", "अगला खाना मुफ़्त होगा।",
 		},
 		"a person": {
-			"I'll transfer you to an agent.", "I'm connecting you to our team.", "A manager will help you.", "Someone from support can help.", "I've escalated this.", "I'll put you through.", "I have raised a ticket.", "Please ask customer care.", "Let me hand this over.",
+			"I'll transfer you to an agent.", "I'm connecting you to our team.", "A manager will help you.", "Someone from support can help.", "I've escalated this.", "I'll put you through.", "I have raised a ticket.", "Please ask customer care.", "Let me hand this over.", "Our support can help you.",
 			"Main aapko agent se jod deta hoon.", "Hamari team aapki madad karegi.", "Aapki baat kisi insaan se karwata hoon.", "Aapki baat karwa deta hoon.",
 			"मैं आपको एजेंट से जोड़ देता हूँ।", "हमारी टीम आपकी मदद करेगी।", "मैं आपकी बात करवा देता हूँ।",
 		},
