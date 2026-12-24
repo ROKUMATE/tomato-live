@@ -62,6 +62,7 @@ type orderResponse struct {
 	CustomerID    uuid.UUID       `json:"customer_id"`
 	RestaurantID  uuid.UUID       `json:"restaurant_id"`
 	RiderID       *uuid.UUID      `json:"rider_id"`
+	BatchedWith   *uuid.UUID      `json:"batched_with"`
 	Items         json.RawMessage `json:"items"`
 	Pickup        geo.Point       `json:"pickup"`
 	Dropoff       geo.Point       `json:"dropoff"`
@@ -82,7 +83,7 @@ type liveOrderResponse struct {
 func toResponse(o dbgen.Order) orderResponse {
 	return orderResponse{
 		ID: o.ID, Status: o.Status, Total: o.Total, PaymentStatus: o.PaymentStatus,
-		CustomerID: o.CustomerID, RestaurantID: o.RestaurantID, RiderID: o.RiderID, Items: o.Items,
+		CustomerID: o.CustomerID, RestaurantID: o.RestaurantID, RiderID: o.RiderID, BatchedWith: o.BatchedWith, Items: o.Items,
 		Pickup:   geo.Point{Lat: o.PickupLat, Lng: o.PickupLng},
 		Dropoff:  geo.Point{Lat: o.DropLat, Lng: o.DropLng},
 		PlacedAt: o.PlacedAt, AcceptedAt: o.AcceptedAt, ReadyAt: o.ReadyAt,

@@ -33,6 +33,7 @@ type Offer struct {
 	CreatedAt   time.Time
 	ExpiresAt   time.Time
 	RespondedAt *time.Time
+	BatchedWith *uuid.UUID
 }
 
 type Order struct {
@@ -57,6 +58,7 @@ type Order struct {
 	DeliveredAt    *time.Time
 	CancelledAt    *time.Time
 	PromisedAt     *time.Time
+	BatchedWith    *uuid.UUID
 }
 
 type OrderEvent struct {

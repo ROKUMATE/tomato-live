@@ -434,3 +434,54 @@ func TestAnswerAfterTheDeadline(t *testing.T) {
 	}
 	a.assertInvariants(t)
 }
+
+// The rider and everybody who may see the order learn which other order it goes with.
+func TestBatchedOrderNamesTheOther(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t)
+	c := a.city(t, 1, 1, 1)
+	rider := c.Riders[0]
+	a.pingFrom(t, rider)
+	batchedWith := func(rec *httptest.ResponseRecorder, list string) any {
+		t.Helper()
+		body := decode[map[string]any](t, rec, http.StatusOK)
+		if list != "" {
+			body = body[list].([]any)[0].(map[string]any)
+		}
+		got, present := body["batched_with"]
+		if !present {
+			t.Errorf("batched_with is missing in %v", body)
+		}
+		return got
+	}
+	offers := func() *httptest.ResponseRecorder {
+		return a.do(t, "GET", "/api/riders/"+rider.ID.String()+"/offers", "", rider.Token)
+	}
+	first := a.offered(t, c, rider)
+	if got := batchedWith(offers(), "offers"); got != nil {
+		t.Errorf("the first offer is batched with %v", got)
+	}
+	decode[any](t, a.answer(t, rider, first.OfferID, "accept"), http.StatusOK)
+	second := a.offered(t, c, rider)
+	want := first.OrderID.String()
+	if got := batchedWith(offers(), "offers"); got != want {
+		t.Errorf("the second offer is batched with %v, want %s", got, want)
+	}
+	path := "/api/orders/" + second.OrderID.String()
+	if got := batchedWith(a.do(t, "GET", path, "", c.Customers[0].Token), ""); got != nil {
+		t.Errorf("nobody has accepted it, but it is batched with %v", got)
+	}
+	decode[any](t, a.answer(t, rider, second.OfferID, "accept"), http.StatusOK)
+	for what, rec := range map[string]*httptest.ResponseRecorder{
+		"GET":    a.do(t, "GET", path, "", c.Customers[0].Token),
+		"status": a.setStatus(t, second.OrderID, "PICKED_UP", rider.Token),
+	} {
+		if got := batchedWith(rec, ""); got != want {
+			t.Errorf("%s: batched with %v, want %s", what, got, want)
+		}
+	}
+	if got := batchedWith(a.do(t, "GET", "/api/orders?limit=1", "", rider.Token), "orders"); got != want {
+		t.Errorf("list: batched with %v, want %s", got, want)
+	}
+	a.assertInvariants(t)
+}

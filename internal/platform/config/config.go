@@ -57,6 +57,9 @@ type Config struct {
 	DispatchRadius    float64
 	DispatchMaxRadius float64
 
+	// Batching lets one rider fetch two orders of a restaurant whose customers are
+	// close to each other.
+	Batching bool
 	// RateLimit holds back callers who send too much.
 	RateLimit bool
 	// TrustedProxy says that every request comes through a proxy of ours, which adds
@@ -96,6 +99,7 @@ func Load(getenv func(string) string) (Config, error) {
 		DispatchRadius:    float64(r.integer("DISPATCH_RADIUS_M", 5000, 1, maxRadius)),
 		DispatchMaxRadius: float64(r.integer("DISPATCH_MAX_RADIUS_M", 8000, 1, maxRadius)),
 
+		Batching:     r.boolean("BATCHING", true),
 		RateLimit:    r.boolean("RATE_LIMIT", true),
 		TrustedProxy: r.boolean("TRUSTED_PROXY", false),
 

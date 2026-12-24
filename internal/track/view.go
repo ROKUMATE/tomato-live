@@ -24,7 +24,7 @@ const staleAfter = 20 * time.Second
 // facts is what the ETA needs besides the order, the position and the time.
 type facts struct {
 	prep  time.Duration
-	ahead []eta.Order // what the rider delivers before this order
+	route []stop // everything the rider still has to deliver, this order too
 }
 
 // Live returns what GET /api/orders/{id} adds to an order. Without Redis there is
@@ -52,7 +52,7 @@ func (h *Hub) LiveMany(ctx context.Context, list []dbgen.Order) (map[uuid.UUID]o
 	if err != nil {
 		return nil, err
 	}
-	ahead, err := h.ahead(ctx, moving...)
+	routes, err := h.routes(ctx, moving...)
 	if err != nil {
 		return nil, err
 	}
@@ -62,11 +62,12 @@ func (h *Hub) LiveMany(ctx context.Context, list []dbgen.Order) (map[uuid.UUID]o
 	now := h.now()
 	out := make(map[uuid.UUID]orders.Live, len(list))
 	for _, o := range list {
+		known := facts{prep: prep[o.RestaurantID]}
 		var position *riders.Position
 		if onTheWay(o) {
-			position = at[*o.RiderID]
+			position, known.route = at[*o.RiderID], routes[*o.RiderID]
 		}
-		out[o.ID] = view(o, facts{prep: prep[o.RestaurantID], ahead: ahead[o.ID]}, position, now)
+		out[o.ID] = view(o, known, position, now)
 	}
 	return out, nil
 }
@@ -98,36 +99,6 @@ func (h *Hub) prep(ctx context.Context, list ...dbgen.Order) (map[uuid.UUID]time
 		out[r.ID] = time.Duration(r.PrepMinutes) * time.Minute
 	}
 	return out, nil
-}
-
-// ahead returns what the riders of these orders finish before each of them, by
-// order. All of them must have a rider.
-func (h *Hub) ahead(ctx context.Context, list ...dbgen.Order) (map[uuid.UUID][]eta.Order, error) {
-	if len(list) == 0 {
-		return nil, nil
-	}
-	ids := make([]uuid.UUID, len(list))
-	for i, o := range list {
-		ids[i] = *o.RiderID
-	}
-	stops, err := dbgen.New(h.pool).ListRiderStops(ctx, ids)
-	if err != nil {
-		return nil, fmt.Errorf("load the riders' orders: %w", err)
-	}
-	out := make(map[uuid.UUID][]eta.Order, len(stops))
-	var ahead []eta.Order
-	for i, s := range stops {
-		if i == 0 || *s.RiderID != *stops[i-1].RiderID {
-			ahead = nil
-		}
-		out[s.ID] = slices.Clone(ahead)
-		ahead = append(ahead, eta.Order{
-			Pickup:   geo.Point{Lat: s.PickupLat, Lng: s.PickupLng},
-			Drop:     geo.Point{Lat: s.DropLat, Lng: s.DropLng},
-			PickedUp: s.Status == string(orders.PickedUp),
-		})
-	}
-	return out, nil // without the orders that ended since they were read
 }
 
 // positions leaves out the riders whose position is not known, for whatever reason.
@@ -176,7 +147,9 @@ func view(o dbgen.Order, known facts, at *riders.Position, now time.Time) orders
 		live.Rider.Stale = at.Seeded || now.Sub(at.SeenAt) > staleAfter
 		rider = &eta.Rider{At: at.At, Speed: at.Speed}
 	}
-	left := eta.Estimate(rider, known.ahead, own)
+	ahead, sameStop := plan(known.route, o, at)
+	own.SameStop = sameStop
+	left := eta.Estimate(rider, ahead, own)
 	live.ETASeconds = new(int(math.Round(left.Seconds())))
 	live.ETAAt = new(now.Add(left).Round(time.Second))
 	return live

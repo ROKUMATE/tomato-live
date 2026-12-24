@@ -94,7 +94,7 @@ func serve(ctx context.Context) error {
 	background.Go(func() { locations.RunSweeper(ctx) })
 	dispatcher := dispatch.New(pool, locations, dispatch.Config{
 		Workers: cfg.DispatchWorkers, OfferTTL: cfg.OfferTTL,
-		Radius: cfg.DispatchRadius, MaxRadius: cfg.DispatchMaxRadius,
+		Radius: cfg.DispatchRadius, MaxRadius: cfg.DispatchMaxRadius, Batching: cfg.Batching,
 	})
 	background.Go(func() { dispatcher.Run(ctx) })
 	hub := track.NewHub(pool, locations, clock.System)

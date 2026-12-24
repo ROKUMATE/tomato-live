@@ -34,7 +34,7 @@ func (q *Queries) AddNoRiderEvent(ctx context.Context, orderID uuid.UUID) (int64
 const answerOffer = `-- name: AnswerOffer :one
 UPDATE offers SET status = $1, responded_at = clock_timestamp()
 WHERE id = $2 AND rider_id = $3 AND status = 'PENDING' AND expires_at > clock_timestamp()
-RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at
+RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with
 `
 
 type AnswerOfferParams struct {
@@ -57,21 +57,24 @@ func (q *Queries) AnswerOffer(ctx context.Context, arg AnswerOfferParams) (Offer
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.RespondedAt,
+		&i.BatchedWith,
 	)
 	return i, err
 }
 
 const assignRider = `-- name: AssignRider :execrows
-UPDATE orders SET rider_id = $1 WHERE id = $2 AND status = 'READY' AND rider_id IS NULL
+UPDATE orders SET rider_id = $1, batched_with = $2
+WHERE id = $3 AND status = 'READY' AND rider_id IS NULL
 `
 
 type AssignRiderParams struct {
-	RiderID *uuid.UUID
-	ID      uuid.UUID
+	RiderID     *uuid.UUID
+	BatchedWith *uuid.UUID
+	ID          uuid.UUID
 }
 
 func (q *Queries) AssignRider(ctx context.Context, arg AssignRiderParams) (int64, error) {
-	result, err := q.db.Exec(ctx, assignRider, arg.RiderID, arg.ID)
+	result, err := q.db.Exec(ctx, assignRider, arg.RiderID, arg.BatchedWith, arg.ID)
 	if err != nil {
 		return 0, err
 	}
@@ -79,23 +82,30 @@ func (q *Queries) AssignRider(ctx context.Context, arg AssignRiderParams) (int64
 }
 
 const createOffer = `-- name: CreateOffer :one
-INSERT INTO offers (order_id, rider_id, distance_m, expires_at)
-VALUES ($1, $2, $3, clock_timestamp() + make_interval(secs => $4::float8))
-RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at
+INSERT INTO offers (order_id, rider_id, distance_m, batched_with, expires_at)
+VALUES ($1, $2, $3,
+        (SELECT mate.id FROM orders mate
+         WHERE mate.id = $4::uuid AND mate.rider_id = $2 AND mate.status = 'READY'),
+        clock_timestamp() + make_interval(secs => $5::float8))
+RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with
 `
 
 type CreateOfferParams struct {
-	OrderID    uuid.UUID
-	RiderID    uuid.UUID
-	DistanceM  float64
-	TtlSeconds float64
+	OrderID     uuid.UUID
+	RiderID     uuid.UUID
+	DistanceM   float64
+	BatchedWith *uuid.UUID
+	TtlSeconds  float64
 }
 
+// CreateOffer looks at the other order of a pair once more, without locking it: the
+// rider may have picked it up since the search.
 func (q *Queries) CreateOffer(ctx context.Context, arg CreateOfferParams) (Offer, error) {
 	row := q.db.QueryRow(ctx, createOffer,
 		arg.OrderID,
 		arg.RiderID,
 		arg.DistanceM,
+		arg.BatchedWith,
 		arg.TtlSeconds,
 	)
 	var i Offer
@@ -108,6 +118,7 @@ func (q *Queries) CreateOffer(ctx context.Context, arg CreateOfferParams) (Offer
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.RespondedAt,
+		&i.BatchedWith,
 	)
 	return i, err
 }
@@ -124,7 +135,7 @@ func (q *Queries) DeleteJob(ctx context.Context, orderID uuid.UUID) error {
 const expireOffer = `-- name: ExpireOffer :one
 UPDATE offers SET status = 'EXPIRED'
 WHERE order_id = $1 AND status = 'PENDING' AND expires_at <= clock_timestamp()
-RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at
+RETURNING id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with
 `
 
 func (q *Queries) ExpireOffer(ctx context.Context, orderID uuid.UUID) (Offer, error) {
@@ -139,6 +150,7 @@ func (q *Queries) ExpireOffer(ctx context.Context, orderID uuid.UUID) (Offer, er
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.RespondedAt,
+		&i.BatchedWith,
 	)
 	return i, err
 }
@@ -204,7 +216,7 @@ func (q *Queries) FreeRiders(ctx context.Context, arg FreeRidersParams) ([]FreeR
 }
 
 const getRiderOffer = `-- name: GetRiderOffer :one
-SELECT id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at FROM offers WHERE id = $1 AND rider_id = $2
+SELECT id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with FROM offers WHERE id = $1 AND rider_id = $2
 `
 
 type GetRiderOfferParams struct {
@@ -224,6 +236,7 @@ func (q *Queries) GetRiderOffer(ctx context.Context, arg GetRiderOfferParams) (O
 		&i.CreatedAt,
 		&i.ExpiresAt,
 		&i.RespondedAt,
+		&i.BatchedWith,
 	)
 	return i, err
 }
@@ -265,8 +278,54 @@ func (q *Queries) LeaseJob(ctx context.Context, leaseSeconds float64) (uuid.UUID
 	return order_id, err
 }
 
+const listMates = `-- name: ListMates :many
+SELECT mate.id, r.id AS rider_id, mate.drop_lat, mate.drop_lng, o.drop_lat AS own_drop_lat, o.drop_lng AS own_drop_lng
+FROM orders o
+JOIN orders mate ON mate.restaurant_id = o.restaurant_id AND mate.status = 'READY' AND mate.rider_id IS NOT NULL
+JOIN riders r ON r.id = mate.rider_id AND r.load < r.capacity
+WHERE o.id = $1
+`
+
+type ListMatesRow struct {
+	ID         uuid.UUID
+	RiderID    uuid.UUID
+	DropLat    float64
+	DropLng    float64
+	OwnDropLat float64
+	OwnDropLng float64
+}
+
+// ListMates returns the orders of the same restaurant that a rider with room has
+// accepted and not picked up yet, with both dropoffs.
+func (q *Queries) ListMates(ctx context.Context, orderID uuid.UUID) ([]ListMatesRow, error) {
+	rows, err := q.db.Query(ctx, listMates, orderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListMatesRow
+	for rows.Next() {
+		var i ListMatesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.RiderID,
+			&i.DropLat,
+			&i.DropLng,
+			&i.OwnDropLat,
+			&i.OwnDropLng,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRiderOffers = `-- name: ListRiderOffers :many
-SELECT f.id, f.order_id, f.expires_at, f.distance_m, o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
+SELECT f.id, f.order_id, f.expires_at, f.distance_m, f.batched_with, o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
 FROM offers f
 JOIN orders o ON o.id = f.order_id
 WHERE f.rider_id = $1 AND f.status = 'PENDING' AND f.expires_at > clock_timestamp()
@@ -274,14 +333,15 @@ ORDER BY f.created_at, f.id
 `
 
 type ListRiderOffersRow struct {
-	ID        uuid.UUID
-	OrderID   uuid.UUID
-	ExpiresAt time.Time
-	DistanceM float64
-	PickupLat float64
-	PickupLng float64
-	DropLat   float64
-	DropLng   float64
+	ID          uuid.UUID
+	OrderID     uuid.UUID
+	ExpiresAt   time.Time
+	DistanceM   float64
+	BatchedWith *uuid.UUID
+	PickupLat   float64
+	PickupLng   float64
+	DropLat     float64
+	DropLng     float64
 }
 
 func (q *Queries) ListRiderOffers(ctx context.Context, riderID uuid.UUID) ([]ListRiderOffersRow, error) {
@@ -298,6 +358,7 @@ func (q *Queries) ListRiderOffers(ctx context.Context, riderID uuid.UUID) ([]Lis
 			&i.OrderID,
 			&i.ExpiresAt,
 			&i.DistanceM,
+			&i.BatchedWith,
 			&i.PickupLat,
 			&i.PickupLng,
 			&i.DropLat,

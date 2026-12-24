@@ -11,6 +11,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
 
 	"github.com/ROKUMATE/tomato-live/internal/platform/clock"
 	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
@@ -33,8 +34,10 @@ func north(metres float64) geo.Point {
 // fixture is a dispatcher whose steps the test calls one by one.
 type fixture struct {
 	*Dispatcher
-	pool  *pgxpool.Pool
-	store *riders.Store
+	pool   *pgxpool.Pool
+	store  *riders.Store
+	rdb    *goredis.Client
+	prefix string // of the store's keys
 }
 
 func newFixture(t *testing.T, cfg Config) *fixture {
@@ -44,8 +47,9 @@ func newFixture(t *testing.T, cfg Config) *fixture {
 	}
 	cfg.Radius, cfg.MaxRadius = 5000, 8000
 	pool := testkit.Postgres(t)
-	store := riders.NewStore(testkit.Redis(t), testkit.RedisPrefix(), clock.System, time.Minute)
-	return &fixture{New(pool, store, cfg), pool, store}
+	rdb, prefix := testkit.Redis(t), testkit.RedisPrefix()
+	store := riders.NewStore(rdb, prefix, clock.System, time.Minute)
+	return &fixture{New(pool, store, cfg), pool, store, rdb, prefix}
 }
 
 func (f *fixture) exec(t *testing.T, sql string, args ...any) {

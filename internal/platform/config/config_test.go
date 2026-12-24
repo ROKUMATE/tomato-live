@@ -51,11 +51,11 @@ func TestLoadDispatchSettings(t *testing.T) {
 
 func TestLoadBonusFeatures(t *testing.T) {
 	c, err := Load(env(nil))
-	if err != nil || !c.RateLimit || c.TrustedProxy {
+	if err != nil || !c.RateLimit || !c.Batching || c.TrustedProxy {
 		t.Errorf("unexpected defaults: %+v, %v", c, err)
 	}
-	c, err = Load(env(map[string]string{"RATE_LIMIT": "false", "TRUSTED_PROXY": "true"}))
-	if err != nil || c.RateLimit || !c.TrustedProxy {
+	c, err = Load(env(map[string]string{"RATE_LIMIT": "false", "BATCHING": "false", "TRUSTED_PROXY": "true"}))
+	if err != nil || c.RateLimit || c.Batching || !c.TrustedProxy {
 		t.Errorf("not turned around: %+v, %v", c, err)
 	}
 }

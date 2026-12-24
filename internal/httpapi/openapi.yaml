@@ -994,7 +994,7 @@ components:
 
     Order:
       type: object
-      required: [id, status, total, payment_status, customer_id, restaurant_id, rider_id, items, pickup, dropoff,
+      required: [id, status, total, payment_status, customer_id, restaurant_id, rider_id, batched_with, items, pickup, dropoff,
                  placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at]
       properties:
         id: {type: string, format: uuid}
@@ -1004,6 +1004,13 @@ components:
         customer_id: {type: string, format: uuid}
         restaurant_id: {type: string, format: uuid}
         rider_id: {type: string, format: uuid, nullable: true}
+        batched_with:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            The rider had accepted this other order of the same restaurant before, and delivers both on
+            one trip: one stop at the restaurant, then the other customer, then this one
         items:
           type: array
           items:
@@ -1130,7 +1137,7 @@ components:
 
     Offer:
       type: object
-      required: [offer_id, order_id, expires_at, distance_m, pickup, dropoff]
+      required: [offer_id, order_id, expires_at, distance_m, pickup, dropoff, batched_with]
       properties:
         offer_id: {type: string, format: uuid}
         order_id: {type: string, format: uuid}
@@ -1138,6 +1145,13 @@ components:
         distance_m: {type: integer, description: Metres from the rider to the restaurant when the offer was made}
         pickup: {$ref: '#/components/schemas/Point'}
         dropoff: {$ref: '#/components/schemas/Point'}
+        batched_with:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            An order that you have accepted and not picked up yet, from the same restaurant and for a
+            customer close to this one
 
     WebhookResult:
       type: object

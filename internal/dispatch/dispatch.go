@@ -43,6 +43,9 @@ type Config struct {
 	// Riders are looked for within Radius metres, and within MaxRadius when nobody
 	// there is free.
 	Radius, MaxRadius float64
+	// Batching prefers a rider who already fetches an order from the same restaurant
+	// for somebody close to the customer.
+	Batching bool
 
 	// Lease is how long a worker has an order to itself, and how long the order
 	// waits if that worker dies. 0 means 5s.

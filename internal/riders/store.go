@@ -170,6 +170,42 @@ func (s *Store) Nearest(ctx context.Context, from geo.Point, radius float64, cou
 	return online, all, nil
 }
 
+// Locate is Nearest for certain riders: those of ids who are online, in no
+// particular order.
+func (s *Store) Locate(ctx context.Context, from geo.Point, ids ...uuid.UUID) ([]Nearby, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	names := make([]string, len(ids))
+	members := make([]any, len(ids))
+	for i, id := range ids {
+		names[i], members[i] = id.String(), id.String()
+	}
+	var places *goredis.GeoPosCmd
+	var seen *goredis.FloatSliceCmd
+	var seeded *goredis.BoolSliceCmd
+	_, err := s.rdb.Pipelined(ctx, func(p goredis.Pipeliner) error {
+		places = p.GeoPos(ctx, s.geoKey(), names...)
+		seen = p.ZMScore(ctx, s.seenKey(), names...)
+		seeded = p.SMIsMember(ctx, s.seededKey(), members...)
+		return nil
+	})
+	if err != nil {
+		return nil, fmt.Errorf("locate riders: %w", err)
+	}
+	var online []Nearby
+	cutoff := s.cutoff()
+	for i, id := range ids {
+		if at := places.Val()[i]; at != nil && seen.Val()[i] > cutoff {
+			distance := from.DistanceTo(geo.Point{Lat: at.Latitude, Lng: at.Longitude})
+			online = append(online, Nearby{ID: id, Distance: distance, Seeded: seeded.Val()[i]})
+		}
+	}
+	return online, nil
+}
+
 // cutoff is the last moment, in Unix milliseconds, that counts as offline.
 func (s *Store) cutoff() float64 {
 	return float64(s.now().Add(-s.offlineAfter).UnixMilli())

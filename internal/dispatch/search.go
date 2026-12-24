@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 
 	"github.com/google/uuid"
@@ -18,6 +19,12 @@ const (
 	firstCount = 50 // riders to look at in the first round
 	// After this many rounds without a free rider, look further away.
 	roundsBeforeWidening = 2
+
+	// Two orders make a pair when their customers are at most batchDrop metres apart.
+	batchDrop = 1500
+	// The rider who already has the first one may be this much further from the
+	// restaurant than the nearest rider, and no more.
+	batchDetour = 500
 )
 
 // errBlind means that Redis did not say where the riders are. That is not the
@@ -29,6 +36,8 @@ type candidate struct {
 	riders.Nearby
 	refused  bool // declined this order, or let it time out
 	stranger bool // from another test run than the restaurant
+	// batchedWith is the order that they can deliver on the same trip.
+	batchedWith *uuid.UUID
 }
 
 // rank puts the riders of other test runs last. Within a run, those who refused
@@ -48,14 +57,90 @@ func (c candidate) rank() int {
 }
 
 // candidates returns riders who are online and have room, best first: by rank,
-// and by distance within a rank. It is empty when nobody can take the order now.
+// and by distance within a rank, but for those who can deliver two orders on one
+// trip. It is empty when nobody can take the order now.
+func (d *Dispatcher) candidates(ctx context.Context, orderID uuid.UUID, pickup geo.Point) ([]candidate, error) {
+	found, err := d.nearest(ctx, orderID, pickup)
+	if err != nil || len(found) == 0 || !d.cfg.Batching {
+		return found, err
+	}
+	return d.preferPairs(ctx, orderID, pickup, found)
+}
+
+// preferPairs moves the riders who can deliver this order together with one that
+// they have accepted already to the front of their rank. That decides only who is
+// asked first: a slot is reserved for them like for everybody else.
+func (d *Dispatcher) preferPairs(ctx context.Context, orderID uuid.UUID, pickup geo.Point, found []candidate) ([]candidate, error) {
+	rows, err := dbgen.New(d.pool).ListMates(ctx, orderID)
+	if err != nil {
+		return nil, fmt.Errorf("find orders to batch with: %w", err)
+	}
+	type mate struct {
+		order uuid.UUID
+		apart float64
+	}
+	mates := map[uuid.UUID]mate{} // by rider, with the closest dropoff
+	for _, row := range rows {
+		apart := geo.Point{Lat: row.OwnDropLat, Lng: row.OwnDropLng}.DistanceTo(geo.Point{Lat: row.DropLat, Lng: row.DropLng})
+		if best, ok := mates[row.RiderID]; apart <= batchDrop && (!ok || apart < best.apart) {
+			mates[row.RiderID] = mate{row.ID, apart}
+		}
+	}
+	if len(mates) == 0 {
+		return found, nil
+	}
+
+	// The search stops as soon as it has seen a good rider, so it may have missed one
+	// of these behind a crowd.
+	missed := maps.Clone(mates)
+	for _, c := range found {
+		delete(missed, c.ID)
+	}
+	online, err := d.riders.Locate(ctx, pickup, slices.Collect(maps.Keys(missed))...)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errBlind, err)
+	}
+	more, err := d.withRoom(ctx, orderID, online)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range more {
+		if c.rank() == found[0].rank() && c.Distance <= found[0].Distance+batchDetour {
+			found = append(found, c)
+		}
+	}
+
+	nearest := map[int]float64{} // by rank
+	for _, c := range found {
+		if d, ok := nearest[c.rank()]; !ok || c.Distance < d {
+			nearest[c.rank()] = c.Distance
+		}
+	}
+	for i, c := range found {
+		if m, ok := mates[c.ID]; ok && c.Distance <= nearest[c.rank()]+batchDetour {
+			found[i].batchedWith = &m.order
+		}
+	}
+	slices.SortStableFunc(found, func(a, b candidate) int {
+		alone := func(c candidate) int {
+			if c.batchedWith == nil {
+				return 1
+			}
+			return 0
+		}
+		return cmp.Or(cmp.Compare(a.rank(), b.rank()), cmp.Compare(alone(a), alone(b)), cmp.Compare(a.Distance, b.Distance))
+	})
+	return found, nil
+}
+
+// nearest is the search without batching.
 //
 // The nearest 50 are not always enough. They can all be full, or all be seeded
 // while a rider who really pinged is just behind them. So it doubles the count
 // until it sees a rider of the best rank or has seen the whole circle. It uses the
 // larger circle only when the first has nobody but riders who refused the order or
 // belong to another test run.
-func (d *Dispatcher) candidates(ctx context.Context, orderID uuid.UUID, pickup geo.Point) ([]candidate, error) {
+func (d *Dispatcher) nearest(ctx context.Context, orderID uuid.UUID, pickup geo.Point) ([]candidate, error) {
 	radius, count := d.cfg.Radius, firstCount
 	for round := 1; ; round++ {
 		nearby, all, err := d.riders.Nearest(ctx, pickup, radius, count)

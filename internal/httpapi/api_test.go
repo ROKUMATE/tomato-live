@@ -86,7 +86,7 @@ func newAPIWith(t *testing.T, o options) *api {
 	accounts := auth.NewService(pool, tokens)
 	store := riders.NewStore(rdb, testkit.RedisPrefix(), clock.System, time.Minute)
 	dispatcher := dispatch.New(pool, store, dispatch.Config{
-		Workers: 8, OfferTTL: cmp.Or(o.offerTTL, 30*time.Second), Radius: 5000, MaxRadius: 8000,
+		Workers: 8, OfferTTL: cmp.Or(o.offerTTL, 30*time.Second), Radius: 5000, MaxRadius: 8000, Batching: true,
 	})
 	hub := track.NewHub(pool, store, clock.System)
 	a := &api{pool: pool, rdb: rdb, store: store, hub: hub, dispatcher: dispatcher, auth: accounts, tokens: tokens}

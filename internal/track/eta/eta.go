@@ -43,7 +43,10 @@ type Rider struct {
 type Order struct {
 	Pickup, Drop geo.Point
 	PickedUp     bool
-	PrepLeft     time.Duration // until the food is ready
+	// SameStop means that the rider picks it up together with the order before it, or
+	// is at the restaurant right now to do so.
+	SameStop bool
+	PrepLeft time.Duration // until the food is ready
 }
 
 // Estimate returns how long it takes until own is delivered. rider is nil while
@@ -59,7 +62,7 @@ func Estimate(rider *Rider, ahead []Order, own Order) time.Duration {
 	var total time.Duration
 	finish := func(o Order) {
 		switch {
-		case !o.PickedUp:
+		case !o.PickedUp && !o.SameStop:
 			metres := approach
 			if at != nil {
 				metres = at.DistanceTo(o.Pickup)
