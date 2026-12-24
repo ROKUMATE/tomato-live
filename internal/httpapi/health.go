@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -36,6 +37,10 @@ func readyz(deps []Dependency) http.HandlerFunc {
 			wg.Go(func() { errs[i] = dep.Ping(ctx) })
 		}
 		wg.Wait()
+		if err := errors.Join(errs...); respond.HungUp(r.Context(), err) {
+			respond.Error(r.Context(), w, err)
+			return
+		}
 
 		checks := make(map[string]any, len(deps))
 		ready := true

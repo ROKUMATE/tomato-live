@@ -66,8 +66,11 @@ func (s *Service) handlePing(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.store.Ping(ctx, riderID(r), at); err != nil {
-		slog.WarnContext(ctx, "ping lost", "error", err)
-		respond.Error(ctx, w, ErrStoreDown)
+		if !respond.HungUp(ctx, err) {
+			slog.WarnContext(ctx, "ping lost", "error", err)
+			err = ErrStoreDown
+		}
+		respond.Error(ctx, w, err)
 		return
 	}
 	respond.JSON(ctx, w, http.StatusOK, map[string]string{"status": "ok"})

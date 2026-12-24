@@ -75,8 +75,23 @@ func JSON(ctx context.Context, w http.ResponseWriter, status int, v any) {
 	}
 }
 
-// Error writes err in the envelope.
+// StatusHungUp is what the logs call a request whose client went away before the
+// answer. nginx made the number up. It is never sent, because nobody is there.
+const StatusHungUp = 499
+
+// HungUp reports whether err comes from the client going away. Both have to be
+// cancelled: the error alone would also be a fault of ours that cancelled something,
+// and the context alone would hide a real failure that a hang-up happened to follow.
+func HungUp(ctx context.Context, err error) bool {
+	return errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled)
+}
+
+// Error writes err in the envelope. When the client has hung up it writes nothing.
 func Error(ctx context.Context, w http.ResponseWriter, err error) {
+	if HungUp(ctx, err) {
+		slog.InfoContext(ctx, "the client hung up", "status", StatusHungUp, "error", err)
+		return
+	}
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
 		slog.ErrorContext(ctx, "request failed", "error", err)
