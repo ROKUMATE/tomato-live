@@ -30,8 +30,10 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg"
 	"github.com/ROKUMATE/tomato-live/internal/platform/redis"
+	"github.com/ROKUMATE/tomato-live/internal/ratelimit"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 	"github.com/ROKUMATE/tomato-live/internal/support"
+	"github.com/ROKUMATE/tomato-live/internal/surge"
 	"github.com/ROKUMATE/tomato-live/internal/testkit"
 	"github.com/ROKUMATE/tomato-live/internal/track"
 )
@@ -52,6 +54,11 @@ func north(metres float64) geo.Point {
 	return geo.Point{Lat: city.Lat + metres/111_320, Lng: city.Lng}
 }
 
+// The bonus features are on, as in production, but for "make race FLAGS=off".
+var rateLimit, batching, surging = flag("RATE_LIMIT"), flag("BATCHING"), flag("SURGE")
+
+func flag(name string) bool { return os.Getenv(name) != "false" }
+
 type options struct {
 	workers      int // in each copy of the app
 	offerTTL     time.Duration
@@ -67,6 +74,7 @@ type app struct {
 	dispatcher *dispatch.Dispatcher
 	store      *riders.Store
 	pool       *pgxpool.Pool
+	meter      *surge.Meter // nil without surge
 }
 
 type world struct {
@@ -109,17 +117,28 @@ func newWorld(t *testing.T, o options) *world {
 		}
 		t.Cleanup(pool.Close)
 		store := riders.NewStore(connect(), w.prefix, clock.System, cmp.Or(o.offlineAfter, time.Minute))
+		var meter *surge.Meter
+		if surging {
+			meter = surge.New(pool, store, clock.System, 50*time.Millisecond)
+		}
+		var limits *ratelimit.Limiter
+		if rateLimit {
+			limits = ratelimit.New(w.rdb, ratelimit.Config{KeyPrefix: w.prefix})
+		}
 		d := dispatch.New(pool, store, dispatch.Config{
 			Workers: o.workers, OfferTTL: o.offerTTL, Radius: 5000, MaxRadius: 8000,
+			Batching: batching, Surge: meter, SurgeRadius: 12_000,
 			Lease: o.lease, ReofferAfter: o.reofferAfter, Logger: slog.New(w.errors),
 		})
 		hub := track.NewHub(pool, store, clock.System)
-		w.apps[i] = app{dispatcher: d, store: store, pool: pool, router: httpapi.NewRouter(httpapi.Deps{
+		w.apps[i] = app{dispatcher: d, store: store, pool: pool, meter: meter, router: httpapi.NewRouter(httpapi.Deps{
 			Auth:     auth.NewService(pool, w.tokens),
 			Orders:   orders.NewService(pool, orders.Config{EvalMode: true, Nudge: d.Nudge, Changed: store.OrderChanged, Live: hub.Live}),
 			Payments: payments.NewService(pool, payments.Config{Secret: secret, Changed: store.OrderChanged}, clock.System),
 			Riders:   riders.NewService(pool, store, d.Nudge),
 			Track:    hub,
+			Surge:    meter,
+			Limits:   limits,
 			Support:  support.NewService(pool, w.rdb, support.Config{Live: hub.LiveMany}, clock.System),
 			Eval:     evalhooks.NewService(pool, w.tokens, store),
 		})}
@@ -133,6 +152,9 @@ func (w *world) start() {
 	var wg sync.WaitGroup
 	for _, a := range w.apps {
 		wg.Go(func() { a.dispatcher.Run(ctx) })
+		if a.meter != nil {
+			wg.Go(func() { a.meter.Run(ctx) })
+		}
 	}
 	w.stop = sync.OnceFunc(func() { cancel(); wg.Wait() })
 	w.t.Cleanup(w.stop)
@@ -390,6 +412,27 @@ func (w *world) assertInvariants() {
 	for _, v := range found {
 		w.t.Error(v)
 	}
+}
+
+// assertBatches checks that every offer that names another order went to the rider who
+// had accepted that one, from the same restaurant. It returns how many there are. It
+// reads the events, because a cancellation revokes even an accepted offer.
+func (w *world) assertBatches() int {
+	w.t.Helper()
+	if n := scan[int](w, `
+		SELECT count(*) FROM offers f JOIN orders o ON o.id = f.order_id
+		WHERE f.batched_with IS NOT NULL AND NOT EXISTS (
+			SELECT 1 FROM order_events e JOIN orders mate ON mate.id = e.order_id
+			WHERE e.order_id = f.batched_with AND e.order_id <> f.order_id AND e.type = 'rider_assigned'
+			  AND e.actor_id = f.rider_id AND e.at <= f.created_at AND mate.restaurant_id = o.restaurant_id)`); n > 0 {
+		w.t.Errorf("%d offers are batched with an order that the rider had not accepted", n)
+	}
+	if n := scan[int](w, `
+		SELECT count(*) FROM orders o LEFT JOIN offers f ON f.order_id = o.id AND f.status = 'ACCEPTED'
+		WHERE o.batched_with IS DISTINCT FROM f.batched_with`); n > 0 {
+		w.t.Errorf("%d orders name another batch than the offer that was accepted", n)
+	}
+	return scan[int](w, `SELECT count(*) FROM offers WHERE batched_with IS NOT NULL`)
 }
 
 // monitor checks the invariants over and over until stop, which returns how

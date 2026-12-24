@@ -4,6 +4,9 @@ SHELL := /bin/bash
 
 BASE_URL ?= http://localhost:8080
 RACE_COUNT ?= 20
+# FLAGS=off runs the race tests without the bonus features.
+FLAGS    ?= on
+RACE_ENV := $(if $(filter off,$(FLAGS)),RATE_LIMIT=false BATCHING=false SURGE=false,)
 BIN      := $(CURDIR)/bin
 COMPOSE  := docker compose
 PROD     := SITE_HOST=localhost docker compose -p tomato-prod -f docker-compose.yml -f docker-compose.prod.yml
@@ -54,8 +57,8 @@ test: ## All Go tests with -race, on real Postgres and Redis
 
 # The Make of macOS (3.81) ignores .SHELLFLAGS. Without pipefail the exit code is
 # grep's, which is 0 even when a test fails.
-race: ## Dispatch race tests, 20 times (RACE_COUNT=n changes that)
-	set -o pipefail; go test -race -count=$(RACE_COUNT) -timeout 30m -v ./test/race/... | grep -vE '^=== (RUN|PAUSE|CONT)'
+race: ## Dispatch race tests, 20 times (RACE_COUNT=n; FLAGS=off: no bonus features)
+	set -o pipefail; $(RACE_ENV) go test -race -count=$(RACE_COUNT) -timeout 30m -v ./test/race/... | grep -vE '^=== (RUN|PAUSE|CONT)'
 
 lint: $(GOLANGCI_LINT) ## golangci-lint, and no now() in SQL
 	$(GOLANGCI_LINT) run ./...

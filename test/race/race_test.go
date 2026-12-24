@@ -144,18 +144,30 @@ func TestEverybodyAtOnce(t *testing.T) {
 	revoked := scan[int](w, `SELECT count(*) FROM offers WHERE status = 'REVOKED'`)
 	waited := scan[int](w, `SELECT count(DISTINCT order_id) FROM order_events WHERE type = 'no_rider_available'`)
 	offers := scan[int](w, `SELECT count(*) FROM offers`)
+	batched := w.assertBatches()
+	inSurge := scan[int](w, `SELECT count(*) FROM offers WHERE surge`)
 	if n := w.deadlocks(); n != 0 {
 		t.Errorf("Postgres saw %d deadlocks", n)
 	}
 	t.Logf("%d orders in %v: %d offers, %d expired, %d ignored, %d revoked by cancels, accepts at the deadline: %d in time and %d answers too late, "+
-		"%d orders had to wait for a rider, peak load %d of %d, invariants checked %d times during the run",
+		"%d orders had to wait for a rider, peak load %d of %d, %d offers batched, %d in a surge, invariants checked %d times during the run",
 		total, took.Round(time.Millisecond), offers, expired, riders.ignored.Load(), revoked,
-		riders.inTimeAtLast.Load(), riders.late.Load(), waited, peak, capacity, checks)
+		riders.inTimeAtLast.Load(), riders.late.Load(), waited, peak, capacity, batched, inSurge, checks)
+	if !batching && batched > 0 || !surging && inSurge > 0 {
+		t.Errorf("a feature that is off made %d batched offers and %d in a surge", batched, inSurge)
+	}
 	// Without these the run was too gentle to prove anything.
-	for what, n := range map[string]int{
+	needed := map[string]int{
 		"expired offers": expired, "late accepts": int(riders.late.Load()), "accepts just in time": int(riders.inTimeAtLast.Load()),
 		"offers revoked by a cancellation": revoked, "orders that found nobody free": waited, "full riders": max(0, peak-capacity+1), "checks during the run": checks,
-	} {
+	}
+	if batching {
+		needed["batched offers"] = batched
+	}
+	if surging {
+		needed["offers in a surge"] = inSurge
+	}
+	for what, n := range needed {
 		if n == 0 {
 			t.Errorf("the run had no %s, so it proves nothing", what)
 		}
