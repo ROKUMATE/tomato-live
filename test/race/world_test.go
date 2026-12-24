@@ -32,6 +32,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/platform/redis"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 	"github.com/ROKUMATE/tomato-live/internal/testkit"
+	"github.com/ROKUMATE/tomato-live/internal/track"
 )
 
 func TestMain(m *testing.M) {
@@ -111,11 +112,13 @@ func newWorld(t *testing.T, o options) *world {
 			Workers: o.workers, OfferTTL: o.offerTTL, Radius: 5000, MaxRadius: 8000,
 			Lease: o.lease, ReofferAfter: o.reofferAfter, Logger: slog.New(w.errors),
 		})
+		hub := track.NewHub(pool, store, clock.System)
 		w.apps[i] = app{dispatcher: d, store: store, pool: pool, router: httpapi.NewRouter(httpapi.Deps{
 			Auth:     auth.NewService(pool, w.tokens),
-			Orders:   orders.NewService(pool, true, d.Nudge),
-			Payments: payments.NewService(pool, payments.Config{Secret: secret}, clock.System),
+			Orders:   orders.NewService(pool, orders.Config{EvalMode: true, Nudge: d.Nudge, Changed: store.OrderChanged, Live: hub.Live}),
+			Payments: payments.NewService(pool, payments.Config{Secret: secret, Changed: store.OrderChanged}, clock.System),
 			Riders:   riders.NewService(pool, store, d.Nudge),
+			Track:    hub,
 			Eval:     evalhooks.NewService(pool, w.tokens, store),
 		})}
 	}

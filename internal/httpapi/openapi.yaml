@@ -192,7 +192,9 @@ paths:
       tags: [orders]
       operationId: getOrder
       summary: Get an order
-      description: For its customer, restaurant and assigned rider, and for admins.
+      description: |
+        For its customer, restaurant and assigned rider, and for admins. With the rider's last position
+        and the ETA, as in the events of `/track`.
       security: [{bearerAuth: []}]
       parameters:
         - {$ref: '#/components/parameters/OrderID'}
@@ -201,11 +203,61 @@ paths:
           description: The order
           content:
             application/json:
-              schema: {$ref: '#/components/schemas/Order'}
+              schema:
+                allOf:
+                  - {$ref: '#/components/schemas/Order'}
+                  - {$ref: '#/components/schemas/Live'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/OrderNotFound'}
         '500': {$ref: '#/components/responses/Internal'}
+
+  /api/orders/{id}/track:
+    get:
+      tags: [orders]
+      operationId: trackOrder
+      summary: Follow an order live
+      description: |
+        A stream of server-sent events, for the same people as `GET /api/orders/{id}`.
+
+        | Event | When |
+        |---|---|
+        | `snapshot` | once, first |
+        | `status` | the order got a new status. Each one comes once, in order |
+        | `rider_assigned` | a rider accepted the order. The status stays `READY` |
+        | `location` | the rider sent a position, or their last one became stale |
+        | `eta` | the ETA changed |
+
+        The data of every event is the whole state, with the event's name as `type`, so a client that
+        misses one is right again with the next. The stream ends after `DELIVERED` or `CANCELLED`.
+        `EventSource` then connects again, so close it when you see one of those.
+
+        A comment comes every 15 seconds, to keep proxies from closing a quiet connection.
+
+        ```
+        event: location
+        data: {"type":"location","order_id":"0a5f…","status":"PICKED_UP","rider":{"id":"77c1…","lat":12.97,"lng":77.59,"updated_at":"2026-01-31T12:00:05Z","stale":false},"eta_seconds":540,"eta_at":"2026-01-31T12:09:05Z"}
+        ```
+      security: [{bearerAuth: []}, {queryToken: []}]
+      parameters:
+        - {$ref: '#/components/parameters/OrderID'}
+      responses:
+        '200':
+          description: The stream
+          headers:
+            Cache-Control: {schema: {type: string, enum: [no-store]}}
+          content:
+            text/event-stream:
+              schema: {$ref: '#/components/schemas/TrackEvent'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/OrderNotFound'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503':
+          description: '`SHUTTING_DOWN`: the server is restarting, connect again in a few seconds'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
 
   /api/orders/{id}/status:
     post:
@@ -588,6 +640,11 @@ paths:
 components:
   securitySchemes:
     bearerAuth: {type: http, scheme: bearer, bearerFormat: JWT}
+    queryToken:
+      type: apiKey
+      in: query
+      name: access_token
+      description: For `/api/orders/{id}/track` only, because a browser's `EventSource` can't send headers
 
   parameters:
     OrderID:
@@ -784,7 +841,7 @@ components:
     Order:
       type: object
       required: [id, status, total, payment_status, customer_id, restaurant_id, rider_id, items, pickup, dropoff,
-                 placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at]
+                 placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at]
       properties:
         id: {type: string, format: uuid}
         status: {type: string, enum: [PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED]}
@@ -811,6 +868,39 @@ components:
         picked_up_at: {type: string, format: date-time, nullable: true}
         delivered_at: {type: string, format: date-time, nullable: true}
         cancelled_at: {type: string, format: date-time, nullable: true}
+        promised_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Set once, when the order is accepted. The ETA of that moment plus 5 minutes
+
+    Live:
+      type: object
+      required: [rider, eta_seconds, eta_at]
+      properties:
+        rider:
+          type: object
+          nullable: true
+          description: null until a rider accepted the order
+          required: [id, lat, lng, updated_at, stale]
+          properties:
+            id: {type: string, format: uuid}
+            lat: {type: number, format: double, nullable: true, description: null when it is not known and once the order is finished}
+            lng: {type: number, format: double, nullable: true}
+            updated_at: {type: string, format: date-time, nullable: true}
+            stale: {type: boolean, description: The rider has not sent a position for 20 seconds}
+        eta_seconds: {type: integer, minimum: 0, nullable: true, description: 0 once delivered and null when cancelled}
+        eta_at: {type: string, format: date-time, nullable: true}
+
+    TrackEvent:
+      allOf:
+        - type: object
+          required: [type, order_id, status]
+          properties:
+            type: {type: string, enum: [snapshot, status, rider_assigned, location, eta]}
+            order_id: {type: string, format: uuid}
+            status: {type: string, enum: [PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED]}
+        - {$ref: '#/components/schemas/Live'}
 
     Restaurant:
       type: object

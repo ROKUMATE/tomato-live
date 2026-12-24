@@ -54,6 +54,7 @@ func (d *Dispatcher) settle(ctx context.Context, id uuid.UUID) (order dbgen.Orde
 		return dbgen.Order{}, false, fmt.Errorf("settle: %w", err)
 	}
 	if expired != nil {
+		d.riders.OrderChanged(ctx, id)
 		orders.LogOffer(ctx, d.log, order, *expired)
 	}
 	return order, open, nil

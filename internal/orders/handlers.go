@@ -1,6 +1,7 @@
 package orders
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,17 +23,26 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
 )
 
-// Service serves the order and restaurant endpoints.
-type Service struct {
-	pool     *pgxpool.Pool
-	evalMode bool
-	nudge    func()
+// Config is how orders behave, and whom they tell. Every function is required.
+type Config struct {
+	EvalMode bool   // trust the prices that clients send
+	Nudge    func() // an order is due for dispatch
+	// Changed tells the followers of an order that it changed. It is called after
+	// the commit.
+	Changed func(ctx context.Context, order uuid.UUID)
+	// Live adds the rider and the ETA to GET /api/orders/{id}.
+	Live func(ctx context.Context, order dbgen.Order) (Live, error)
 }
 
-// NewService returns a Service. evalMode makes it trust prices sent by clients.
-// It calls nudge when an order is due for dispatch.
-func NewService(pool *pgxpool.Pool, evalMode bool, nudge func()) *Service {
-	return &Service{pool: pool, evalMode: evalMode, nudge: nudge}
+// Service serves the order and restaurant endpoints.
+type Service struct {
+	pool *pgxpool.Pool
+	cfg  Config
+}
+
+// NewService returns a Service.
+func NewService(pool *pgxpool.Pool, cfg Config) *Service {
+	return &Service{pool: pool, cfg: cfg}
 }
 
 // Routes adds the endpoints to r, which must already require a token.
@@ -61,6 +71,12 @@ type orderResponse struct {
 	PickedUpAt    *time.Time      `json:"picked_up_at"`
 	DeliveredAt   *time.Time      `json:"delivered_at"`
 	CancelledAt   *time.Time      `json:"cancelled_at"`
+	PromisedAt    *time.Time      `json:"promised_at"`
+}
+
+type liveOrderResponse struct {
+	orderResponse
+	Live
 }
 
 func toResponse(o dbgen.Order) orderResponse {
@@ -70,7 +86,7 @@ func toResponse(o dbgen.Order) orderResponse {
 		Pickup:   geo.Point{Lat: o.PickupLat, Lng: o.PickupLng},
 		Dropoff:  geo.Point{Lat: o.DropLat, Lng: o.DropLng},
 		PlacedAt: o.PlacedAt, AcceptedAt: o.AcceptedAt, ReadyAt: o.ReadyAt,
-		PickedUpAt: o.PickedUpAt, DeliveredAt: o.DeliveredAt, CancelledAt: o.CancelledAt,
+		PickedUpAt: o.PickedUpAt, DeliveredAt: o.DeliveredAt, CancelledAt: o.CancelledAt, PromisedAt: o.PromisedAt,
 	}
 }
 
@@ -132,7 +148,12 @@ func (s *Service) handleGet(w http.ResponseWriter, r *http.Request) {
 		respond.Error(ctx, w, err)
 		return
 	}
-	respond.JSON(ctx, w, http.StatusOK, toResponse(order))
+	live, err := s.cfg.Live(ctx, order)
+	if err != nil {
+		respond.Error(ctx, w, err)
+		return
+	}
+	respond.JSON(ctx, w, http.StatusOK, liveOrderResponse{toResponse(order), live})
 }
 
 type listResponse struct {
@@ -207,8 +228,9 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		respond.Error(ctx, w, err)
 		return
 	}
+	s.cfg.Changed(ctx, id)
 	if to == Ready {
-		s.nudge() // only now can a worker see the job
+		s.cfg.Nudge() // only now can a worker see the job
 	}
 	if change.Revoked != nil {
 		LogOffer(ctx, slog.Default(), change.Order, *change.Revoked)

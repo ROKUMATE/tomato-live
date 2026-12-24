@@ -137,6 +137,7 @@ func (s *Service) answer(ctx context.Context, rider, offerID uuid.UUID, answer s
 		return dbgen.Offer{}, err
 	}
 	if !repeated {
+		s.store.OrderChanged(ctx, order.ID)
 		orders.LogOffer(ctx, slog.Default(), order, offer)
 		if answer == declined {
 			s.nudge()
