@@ -37,7 +37,7 @@ says() { if grep -q -- "$2" "$work/$1.log"; then ok "$1 says: $2"; else bad "$1 
 
 inside() { docker exec "$name" "$@"; }
 in_app() { inside docker exec tomato-app-1 "$@"; }
-running() { in_app wget -q -O - http://127.0.0.1:8080/healthz 2>/dev/null | sed -n 's/.*"version":"\([^"]*\)".*/\1/p'; }
+running() { { in_app wget -q -O - http://127.0.0.1:8080/healthz 2>/dev/null || true; } | sed -n 's/.*"version":"\([^"]*\)".*/\1/p'; }
 sha() { git -C "$clone" rev-parse HEAD; }
 sql() { inside docker exec tomato-postgres-1 psql -qtAU tomato tomato -c "$1"; }
 site() { curl -fsS --max-time 10 "https://$host$1" "${@:2}"; }
@@ -50,7 +50,7 @@ up() {
   docker build -q -t "$name" test/deploy >/dev/null
   docker network create "$name" >/dev/null
   docker run -d --name "$name" --hostname "$name" --network "$name" --privileged --cgroupns=private \
-    --tmpfs /run --tmpfs /run/lock -v "$name:/var/lib/docker" \
+    --tmpfs /run --tmpfs /run/lock -v "$name:/var/lib/docker" -v "$name-images:/var/lib/containerd" \
     -p 127.0.0.1:2222:22 -p 127.0.0.1:8443:443 "$name" >/dev/null
   docker cp -q "$work/key.pub" "$name:/tmp/key.pub"
   inside install -D -m 600 -o root -g root /tmp/key.pub /root/.ssh/authorized_keys
@@ -65,7 +65,7 @@ up() {
 
 down() {
   docker rm -fv "$name" >/dev/null 2>&1 || true
-  docker volume rm "$name" >/dev/null 2>&1 || true
+  docker volume rm "$name" "$name-images" >/dev/null 2>&1 || true
   docker network rm "$name" >/dev/null 2>&1 || true
 }
 
@@ -130,6 +130,7 @@ deploy() {
   exits 2 deploy-first "$clone/scripts/deploy.sh" "$server" "$host"
   says deploy-first "The certificate fails"
   want "the first commit runs" "$(sha)" "$(running)"
+  [ -n "$(running)" ] || { echo "nothing to go on with. Logs: $work"; exit 1; }
   inside docker cp tomato-caddy-1:/data/caddy/pki/authorities/local/root.crt /tmp/root.crt >/dev/null
   docker cp -q "$name:/tmp/root.crt" "$work/root.crt"
   printf 'cacert = "%s"\n' "$work/root.crt" >>"$work/.curlrc"

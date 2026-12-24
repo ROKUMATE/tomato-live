@@ -60,7 +60,9 @@ func eventsOneAtATime(t *testing.T) {
 		time.Sleep(time.Until(sent.Add(every)))
 	}
 	t.Logf("10 pings, 10 events, the slowest %v after its ping was sent", slowest.Round(time.Millisecond))
-	setStatus(t, o.ID, "CANCELLED", c.Customers[0].Token).wantStatus(t, http.StatusOK)
+	for _, status := range []string{"PICKED_UP", "DELIVERED"} { // leave nothing behind
+		setStatus(t, o.ID, status, rider.Token).wantStatus(t, http.StatusOK)
+	}
 }
 
 // manyOpenStreams has 300 customers follow an order for a minute, each over a
