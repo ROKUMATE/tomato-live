@@ -129,6 +129,10 @@ func TestCheck(t *testing.T) {
 			s.offered(&offer{id: "x", order: "old", rider: "anna", seen: sec(1), gone: sec(30)})
 			s.carry("anna", "o1", 10, 20)
 		}},
+		{"two riders for an order that another run left behind", "double_assignment", []string{"old"}, []string{"anna", "ben"}, func(s story) {
+			s.accept("anna", "old", 10)
+			s.accept("ben", "old", 10.2)
+		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

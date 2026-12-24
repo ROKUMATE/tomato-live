@@ -8,6 +8,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"testing"
 	"time"
 )
@@ -21,7 +22,12 @@ func simulator(t *testing.T) {
 	defer cancel()
 	// A place of its own, for the same reason as in newCity.
 	near := fmt.Sprintf("%.4f,%.4f", rand.Float64()*120-60, rand.Float64()*358-179) //nolint:gosec // any place will do
-	cmd := exec.CommandContext(ctx, "go", "run", "../../cmd/sim",                   //nolint:gosec // fixed but for a random place
+	// Not `go run`: the timeout would kill only that, and then wait for the simulator.
+	sim := filepath.Join(t.TempDir(), "sim")
+	if out, err := exec.CommandContext(ctx, "go", "build", "-o", sim, "../../cmd/sim").CombinedOutput(); err != nil { //nolint:gosec // our own code
+		t.Fatalf("build the simulator: %v\n%s", err, out)
+	}
+	cmd := exec.CommandContext(ctx, sim, //nolint:gosec // fixed but for a random place
 		"--base-url="+baseURL, "--near="+near, "--orders=200", "--riders=100", "--duration=30s",
 		"--speed=300", "--ignore-rate=0", "--late-rate=0", "--wait=3m")
 	cmd.Env = append(os.Environ(), "WEBHOOK_SECRET="+webhookSecret)
