@@ -40,14 +40,15 @@ func TestMain(m *testing.M) {
 }
 
 // TestBrief has one subtest per requirement, in the order of docs/BRIEF.md. M3,
-// M4 and Hook_rider_offers wait for the real 30 and 60 seconds, so they run in
-// parallel with each other, after the rest, so also after the load of G2.
+// M4 and Hook_rider_offers wait for the real 30 and 60 seconds, and M5 for a quiet
+// stream, so they run in parallel with each other, after the rest, so also after
+// the load of G2.
 func TestBrief(t *testing.T) {
 	t.Run("M1_auth_and_roles", authAndRoles)
 	t.Run("M2_order_state_machine", orderStateMachine)
 	t.Run("M3_rider_locations", riderLocations)
 	t.Run("M4_dispatch", dispatching)
-	t.Run("M5_live_tracking", pending("GET /api/orders/x/track"))
+	t.Run("M5_live_tracking", liveTracking)
 	t.Run("M6_payments", payments)
 	t.Run("M7_ai_support", pending("POST /api/support/ask"))
 	t.Run("Docs", docs)
