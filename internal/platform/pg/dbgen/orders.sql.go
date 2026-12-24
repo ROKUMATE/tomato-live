@@ -255,15 +255,16 @@ func (q *Queries) ListOrders(ctx context.Context, arg ListOrdersParams) ([]Order
 }
 
 const listRiderStops = `-- name: ListRiderStops :many
-SELECT o.id, o.status, o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
+SELECT o.id, o.rider_id, o.status, o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
 FROM orders o
 LEFT JOIN offers f ON f.order_id = o.id AND f.status = 'ACCEPTED'
-WHERE o.rider_id = $1 AND o.status IN ('READY', 'PICKED_UP')
-ORDER BY o.picked_up_at NULLS LAST, f.responded_at, o.id
+WHERE o.rider_id = ANY ($1::uuid[]) AND o.status IN ('READY', 'PICKED_UP')
+ORDER BY o.rider_id, o.picked_up_at NULLS LAST, f.responded_at, o.id
 `
 
 type ListRiderStopsRow struct {
 	ID        uuid.UUID
+	RiderID   *uuid.UUID
 	Status    string
 	PickupLat float64
 	PickupLng float64
@@ -271,11 +272,12 @@ type ListRiderStopsRow struct {
 	DropLng   float64
 }
 
-// ListRiderStops returns the orders a rider still has to deliver, in the order in
-// which we expect them to: what they carry first, and then what they accepted
-// first. So an order that is accepted later never delays an earlier one.
-func (q *Queries) ListRiderStops(ctx context.Context, riderID *uuid.UUID) ([]ListRiderStopsRow, error) {
-	rows, err := q.db.Query(ctx, listRiderStops, riderID)
+// ListRiderStops returns the orders that riders still have to deliver, for each
+// rider in the order in which we expect them to: what they carry first, and then
+// what they accepted first. So an order that is accepted later never delays an
+// earlier one.
+func (q *Queries) ListRiderStops(ctx context.Context, riderIds []uuid.UUID) ([]ListRiderStopsRow, error) {
+	rows, err := q.db.Query(ctx, listRiderStops, riderIds)
 	if err != nil {
 		return nil, err
 	}
@@ -285,6 +287,7 @@ func (q *Queries) ListRiderStops(ctx context.Context, riderID *uuid.UUID) ([]Lis
 		var i ListRiderStopsRow
 		if err := rows.Scan(
 			&i.ID,
+			&i.RiderID,
 			&i.Status,
 			&i.PickupLat,
 			&i.PickupLng,

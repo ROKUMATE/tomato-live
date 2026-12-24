@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Tomato Live API
-  version: 0.2.0
+  version: 0.3.0
   description: |
     Live dispatch for food delivery.
 
@@ -20,6 +20,8 @@ tags:
     description: Rider locations and offers
   - name: payments
     description: The payment webhook and a mock provider
+  - name: support
+    description: Answers for customers, and delays for ops
   - name: eval
     description: Test hooks. They exist only when the server runs with `EVAL_MODE=true`
   - name: system
@@ -539,6 +541,114 @@ paths:
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '500': {$ref: '#/components/responses/Internal'}
 
+  /api/support/ask:
+    post:
+      tags: [support]
+      operationId: askSupport
+      summary: Ask about an order
+      description: |
+        Answers questions such as "where is my order?" and "why is it late?", in English, Hindi or Hinglish.
+        For whoever may see the order. Without an `order_id` it is about your newest order. If you have
+        none, the answer says so, and every fact is empty.
+
+        `facts` always comes from our own data. A language model may word the `answer`, but it only writes
+        placeholders for the status, the ETA and the reason for a delay, and our code fills them in. When
+        the model isn't available, or claims anything that isn't so, `source` is `template` and the answer
+        is an English text made from the same facts.
+
+        At most 20 questions per minute and user.
+
+        **Aliases.** `message` for `question`, `orderId` for `order_id`.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [question]
+              properties:
+                question: {type: string, minLength: 1, maxLength: 500}
+                order_id: {type: string, format: uuid, nullable: true}
+            example: {question: 'Where is my order?'}
+      responses:
+        '200':
+          description: The answer
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/SupportAnswer'}
+              example:
+                answer: Your order is picked up and on the way, and it should be with you in about 9 minutes.
+                facts:
+                  order_id: 7b0c7a54-4c5c-4a0e-9a55-0d6f3c1c2f11
+                  status: PICKED_UP
+                  eta_seconds: 520
+                  promised_at: '2026-03-01T14:22:00Z'
+                  late: false
+                  delay_reason: ON_TIME
+                tool_calls: [get_order, get_rider_and_eta]
+                source: llm
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '404':
+          description: '`ORDER_NOT_FOUND`: there is no such order, or it is not yours'
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429':
+          description: '`RATE_LIMITED`: more than 20 questions within a minute'
+          headers:
+            Retry-After:
+              description: Seconds until you may ask again
+              schema: {type: integer}
+          content:
+            application/json:
+              schema: {$ref: '#/components/schemas/Error'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /api/ops/delays:
+    get:
+      tags: [support]
+      operationId: listDelays
+      summary: List late orders with the reasons
+      description: |
+        Admins only. The orders of the last 24 hours that are late (they ended after `promised_at`, or are
+        still open after it) or running late (their ETA is after it), newest first. Reasons follow fixed
+        rules. `delay_reason` is the one that cost the most time.
+
+        An order gets its promise when it is accepted, so unpaid orders are not here.
+      security: [{bearerAuth: []}]
+      parameters:
+        - {$ref: '#/components/parameters/Limit'}
+        - {$ref: '#/components/parameters/Cursor'}
+      responses:
+        '200':
+          description: One page of orders, and the counts over all pages
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [orders, counts, since, complete, next_cursor]
+                properties:
+                  orders:
+                    type: array
+                    items: {$ref: '#/components/schemas/DelayedOrder'}
+                  counts:
+                    type: object
+                    description: Orders by `delay_reason`, over all pages
+                    additionalProperties: {type: integer}
+                    example: {PAYMENT_PENDING: 0, RESTAURANT_SLOW: 3, NO_RIDER_AVAILABLE: 1, RIDERS_NOT_RESPONDING: 0, RIDER_OFFLINE: 0, RIDER_SLOW: 2}
+                  since: {type: string, format: date-time}
+                  complete:
+                    type: boolean
+                    description: False when only the newest 5,000 candidates were looked at
+                  next_cursor: {$ref: '#/components/schemas/NextCursor'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
   /api/eval/actors:
     post:
       tags: [eval]
@@ -902,6 +1012,60 @@ components:
             status: {type: string, enum: [PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED]}
         - {$ref: '#/components/schemas/Live'}
 
+    DelayReason:
+      type: string
+      enum: [PAYMENT_PENDING, RESTAURANT_SLOW, NO_RIDER_AVAILABLE, RIDERS_NOT_RESPONDING, RIDER_OFFLINE, RIDER_SLOW, ON_TIME]
+    SupportAnswer:
+      type: object
+      required: [answer, facts, tool_calls, source]
+      properties:
+        answer: {type: string}
+        facts:
+          type: object
+          required: [order_id, status, eta_seconds, promised_at, late, delay_reason]
+          properties:
+            order_id: {type: string, format: uuid, nullable: true}
+            status: {type: string, nullable: true, enum: [PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED, null]}
+            eta_seconds: {type: integer, nullable: true}
+            promised_at: {type: string, format: date-time, nullable: true}
+            late: {type: boolean}
+            delay_reason:
+              nullable: true
+              description: Null without an order, and for one that was cancelled before it could be late
+              allOf: [{$ref: '#/components/schemas/DelayReason'}]
+        tool_calls:
+          type: array
+          description: What the model looked up. Empty when it wasn't asked
+          items: {type: string, enum: [get_order, get_timeline, get_rider_and_eta, get_delay_reason]}
+        source: {type: string, enum: [llm, template]}
+    DelayedOrder:
+      type: object
+      required: [order_id, restaurant_id, rider_id, status, placed_at, promised_at, eta_at, late, running_late, minutes_late, delay_reason, reasons]
+      properties:
+        order_id: {type: string, format: uuid}
+        restaurant_id: {type: string, format: uuid}
+        rider_id: {type: string, format: uuid, nullable: true}
+        status: {type: string}
+        placed_at: {type: string, format: date-time}
+        promised_at: {type: string, format: date-time}
+        eta_at: {type: string, format: date-time, nullable: true}
+        late: {type: boolean}
+        running_late: {type: boolean}
+        minutes_late: {type: integer, description: 'After the promise: when it ended, or by its ETA'}
+        delay_reason: {$ref: '#/components/schemas/DelayReason'}
+        reasons:
+          type: array
+          description: Everything that cost at least half a minute, in the order in which it happened
+          items:
+            type: object
+            required: [reason, minutes, evidence]
+            properties:
+              reason: {$ref: '#/components/schemas/DelayReason'}
+              minutes: {type: integer}
+              evidence:
+                type: string
+                description: Times are in UTC
+                example: ready at 14:02, first offer at 14:09, no free rider nearby
     Restaurant:
       type: object
       required: [id, name, location, prep_minutes, menu]

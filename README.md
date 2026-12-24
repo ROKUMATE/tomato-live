@@ -2,7 +2,7 @@
 
 Backend that assigns food orders to the nearest free rider and streams the delivery live. Go, PostgreSQL 16, Redis 7.
 
-Under construction: accounts, orders, payments, rider locations, dispatch and live tracking work; support doesn't exist yet. See [CONTEXT.md](CONTEXT.md).
+Under construction: accounts, orders, payments, rider locations, dispatch, live tracking and support work; there is no frontend yet. See [CONTEXT.md](CONTEXT.md).
 
 ## Run it
 
@@ -58,6 +58,18 @@ for (const name of ['snapshot', 'status', 'rider_assigned', 'location', 'eta'])
 
 A proxy in front of the server must not buffer this route, and should not log its query. nginx obeys the `X-Accel-Buffering: no` that we send.
 
+### Ask about an order
+
+```sh
+curl -s localhost:8080/api/support/ask -H "Authorization: Bearer $CUSTOMER_TOKEN" -d '{"question":"Where is my order?"}'
+```
+
+It answers from the order's real data, also "why is it late?", in English, Hindi or Hinglish. The status, the ETA and the reason for a delay are always filled in by our code. A language model only words the sentence around them, and only if you set `ANTHROPIC_API_KEY` in `.env`. **Your customers' questions then go to Anthropic**, without names, addresses or ids from us. Without a key, or when the model fails, the answer is an English text made from the same facts.
+
+`LLM_DAILY_LIMIT` protects your credits: with `EVAL_MODE` on, anybody on the internet can create customers and ask.
+
+Admins get the late orders with their reasons from `GET /api/ops/delays`. The admin account comes from `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
+
 ### Isolation between test runs
 
 You can call `/api/eval/actors` as often as you like, also at the same place, without wiping the database. Each call is a batch:
@@ -95,6 +107,7 @@ Needs Go; the right version downloads itself.
 make test    # real Postgres and Redis in containers, with the race detector
 make race    # dispatch against its races, 20 times
 make lint
+make contract BASE_URL=http://localhost:8080   # what the brief asks for, against a running server
 make help    # everything else
 ```
 

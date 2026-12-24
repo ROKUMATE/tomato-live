@@ -31,6 +31,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg"
 	"github.com/ROKUMATE/tomato-live/internal/platform/redis"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
+	"github.com/ROKUMATE/tomato-live/internal/support"
 	"github.com/ROKUMATE/tomato-live/internal/testkit"
 	"github.com/ROKUMATE/tomato-live/internal/track"
 )
@@ -119,6 +120,7 @@ func newWorld(t *testing.T, o options) *world {
 			Payments: payments.NewService(pool, payments.Config{Secret: secret, Changed: store.OrderChanged}, clock.System),
 			Riders:   riders.NewService(pool, store, d.Nudge),
 			Track:    hub,
+			Support:  support.NewService(pool, w.rdb, support.Config{Live: hub.LiveMany}, clock.System),
 			Eval:     evalhooks.NewService(pool, w.tokens, store),
 		})}
 	}

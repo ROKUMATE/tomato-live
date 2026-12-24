@@ -1,10 +1,12 @@
 package track
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"log/slog"
 	"math"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -28,21 +30,45 @@ type facts struct {
 // Live returns what GET /api/orders/{id} adds to an order. Without Redis there is
 // no position, and the ETA is that of a rider whose position nobody knows.
 func (h *Hub) Live(ctx context.Context, order dbgen.Order) (orders.Live, error) {
-	var known facts
-	var err error
-	if kitchenIsBusy(order) {
-		if known.prep, err = h.prep(ctx, order); err != nil {
-			return orders.Live{}, err
+	all, err := h.LiveMany(ctx, []dbgen.Order{order})
+	return all[order.ID], err
+}
+
+// LiveMany is Live for many orders at once, by order id. The number of queries does
+// not depend on how many there are.
+func (h *Hub) LiveMany(ctx context.Context, list []dbgen.Order) (map[uuid.UUID]orders.Live, error) {
+	var cooking, moving []dbgen.Order
+	var couriers []uuid.UUID
+	for _, o := range list {
+		if kitchenIsBusy(o) {
+			cooking = append(cooking, o)
+		}
+		if onTheWay(o) {
+			moving = append(moving, o)
+			couriers = append(couriers, *o.RiderID)
 		}
 	}
-	var at *riders.Position
-	if onTheWay(order) {
-		if known.ahead, err = h.ahead(ctx, order); err != nil {
-			return orders.Live{}, err
-		}
-		at = h.position(ctx, *order.RiderID)
+	prep, err := h.prep(ctx, cooking...)
+	if err != nil {
+		return nil, err
 	}
-	return view(order, known, at, h.now()), nil
+	ahead, err := h.ahead(ctx, moving...)
+	if err != nil {
+		return nil, err
+	}
+	slices.SortFunc(couriers, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
+	at := h.positions(ctx, slices.Compact(couriers)...)
+
+	now := h.now()
+	out := make(map[uuid.UUID]orders.Live, len(list))
+	for _, o := range list {
+		var position *riders.Position
+		if onTheWay(o) {
+			position = at[*o.RiderID]
+		}
+		out[o.ID] = view(o, facts{prep: prep[o.RestaurantID], ahead: ahead[o.ID]}, position, now)
+	}
+	return out, nil
 }
 
 func kitchenIsBusy(o dbgen.Order) bool {
@@ -54,39 +80,64 @@ func onTheWay(o dbgen.Order) bool {
 	return o.RiderID != nil && !orders.Status(o.Status).Finished()
 }
 
-func (h *Hub) prep(ctx context.Context, o dbgen.Order) (time.Duration, error) {
-	minutes, err := dbgen.New(h.pool).GetPrepMinutes(ctx, o.RestaurantID)
-	if err != nil {
-		return 0, fmt.Errorf("load prep time: %w", err)
+// prep returns how long the restaurants of these orders cook, by restaurant.
+func (h *Hub) prep(ctx context.Context, list ...dbgen.Order) (map[uuid.UUID]time.Duration, error) {
+	if len(list) == 0 {
+		return nil, nil
 	}
-	return time.Duration(minutes) * time.Minute, nil
+	ids := make([]uuid.UUID, len(list))
+	for i, o := range list {
+		ids[i] = o.RestaurantID
+	}
+	rows, err := dbgen.New(h.pool).ListPrepMinutes(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("load prep times: %w", err)
+	}
+	out := make(map[uuid.UUID]time.Duration, len(rows))
+	for _, r := range rows {
+		out[r.ID] = time.Duration(r.PrepMinutes) * time.Minute
+	}
+	return out, nil
 }
 
-// ahead returns the orders that the rider of o finishes before it.
-func (h *Hub) ahead(ctx context.Context, o dbgen.Order) ([]eta.Order, error) {
-	stops, err := dbgen.New(h.pool).ListRiderStops(ctx, o.RiderID)
-	if err != nil {
-		return nil, fmt.Errorf("load the rider's orders: %w", err)
+// ahead returns what the riders of these orders finish before each of them, by
+// order. All of them must have a rider.
+func (h *Hub) ahead(ctx context.Context, list ...dbgen.Order) (map[uuid.UUID][]eta.Order, error) {
+	if len(list) == 0 {
+		return nil, nil
 	}
+	ids := make([]uuid.UUID, len(list))
+	for i, o := range list {
+		ids[i] = *o.RiderID
+	}
+	stops, err := dbgen.New(h.pool).ListRiderStops(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("load the riders' orders: %w", err)
+	}
+	out := make(map[uuid.UUID][]eta.Order, len(stops))
 	var ahead []eta.Order
-	for _, s := range stops {
-		if s.ID == o.ID {
-			return ahead, nil
+	for i, s := range stops {
+		if i == 0 || *s.RiderID != *stops[i-1].RiderID {
+			ahead = nil
 		}
+		out[s.ID] = slices.Clone(ahead)
 		ahead = append(ahead, eta.Order{
 			Pickup:   geo.Point{Lat: s.PickupLat, Lng: s.PickupLng},
 			Drop:     geo.Point{Lat: s.DropLat, Lng: s.DropLng},
 			PickedUp: s.Status == string(orders.PickedUp),
 		})
 	}
-	return nil, nil // o was delivered or cancelled since it was read
+	return out, nil // without the orders that ended since they were read
 }
 
-// position returns nil when the rider's position is not known, for whatever reason.
-func (h *Hub) position(ctx context.Context, rider uuid.UUID) *riders.Position {
-	at, err := h.store.Position(ctx, rider)
+// positions leaves out the riders whose position is not known, for whatever reason.
+func (h *Hub) positions(ctx context.Context, couriers ...uuid.UUID) map[uuid.UUID]*riders.Position {
+	if len(couriers) == 0 {
+		return nil
+	}
+	at, err := h.store.Positions(ctx, couriers...)
 	if err != nil {
-		slog.WarnContext(ctx, "could not load where a rider is", "rider_id", rider, "error", err)
+		slog.WarnContext(ctx, "could not load where riders are", "riders", len(couriers), "error", err)
 	}
 	return at
 }

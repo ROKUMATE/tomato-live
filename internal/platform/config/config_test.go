@@ -49,6 +49,17 @@ func TestLoadDispatchSettings(t *testing.T) {
 	}
 }
 
+func TestLoadSupportSettings(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || c.AnthropicAPIKey != "" || c.LLMModel != "claude-haiku-5-5" || c.LLMDailyLimit != 500 {
+		t.Errorf("got model %q, limit %d, %v", c.LLMModel, c.LLMDailyLimit, err)
+	}
+	c, err = Load(env(map[string]string{"ANTHROPIC_API_KEY": " key ", "LLM_MODEL": "other", "LLM_DAILY_LIMIT": "0"}))
+	if err != nil || c.AnthropicAPIKey != "key" || c.LLMModel != "other" || c.LLMDailyLimit != 0 {
+		t.Errorf("got model %q, limit %d, %v", c.LLMModel, c.LLMDailyLimit, err)
+	}
+}
+
 func TestLoadReportsEveryMissingSettingAtOnce(t *testing.T) {
 	_, err := Load(func(string) string { return "" })
 	if err == nil {
@@ -77,6 +88,7 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		{"negative workers", map[string]string{"DISPATCH_WORKERS": "-1"}, "DISPATCH_WORKERS must be"},
 		{"no radius", map[string]string{"DISPATCH_RADIUS_M": "0"}, "DISPATCH_RADIUS_M must be"},
 		{"radius that shrinks", map[string]string{"DISPATCH_RADIUS_M": "9000"}, "DISPATCH_MAX_RADIUS_M must not be smaller"},
+		{"daily limit", map[string]string{"LLM_DAILY_LIMIT": "-1"}, "LLM_DAILY_LIMIT must be"},
 		{"offer ttl", map[string]string{"OFFER_TTL": "0s"}, "OFFER_TTL must be"},
 		{"offline after", map[string]string{"OFFLINE_AFTER": "60"}, "OFFLINE_AFTER must be"},
 		{"shutdown timeout", map[string]string{"SHUTDOWN_TIMEOUT": "15"}, "SHUTDOWN_TIMEOUT must be"},

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"math"
 	"net"
+	"reflect"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/ROKUMATE/tomato-live/internal/orders"
 	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
+	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 	"github.com/ROKUMATE/tomato-live/internal/testkit"
 )
@@ -449,6 +451,51 @@ func TestTwoOrdersOnOneRider(t *testing.T) {
 	}
 	if got, want := snapshot(first), 3*trip+2*120; math.Abs(float64(got-want)) > 5 {
 		t.Errorf("the first order's ETA is now %ds, want about %ds", got, want)
+	}
+}
+
+// The delay report reads many orders at once. It must see each as its followers do.
+func TestLiveManyIsLiveForEach(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	busy, silent := f.rider(), f.rider()
+	f.ping(busy, north(-500))
+	if err := f.store.Seed(t.Context(), map[uuid.UUID]geo.Point{f.rider(): north(5)}); err != nil {
+		t.Fatal(err)
+	}
+	ids := []uuid.UUID{
+		f.order("PLACED", nil), f.order("ACCEPTED", nil), f.order("READY", nil), f.order("READY", &busy),
+		f.order("PICKED_UP", &busy), f.order("READY", &silent), f.order("DELIVERED", &busy), f.order("CANCELLED", nil),
+	}
+	list := make([]dbgen.Order, len(ids))
+	for i, id := range ids {
+		var err error
+		if list[i], err = dbgen.New(f.pool).GetOrder(t.Context(), id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	all, err := f.hub.LiveMany(t.Context(), list)
+	if err != nil || len(all) != len(list) {
+		t.Fatalf("got %d orders, %v", len(all), err)
+	}
+	etas := map[int]bool{}
+	for _, o := range list {
+		one, err := f.hub.Live(t.Context(), o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(one, all[o.ID]) {
+			t.Errorf("%s: got %+v, want %+v", o.Status, all[o.ID], one)
+		}
+		if one.ETASeconds != nil {
+			etas[*one.ETASeconds] = true
+		}
+	}
+	if len(etas) < 5 {
+		t.Errorf("only %d different ETAs, so this test proves little", len(etas))
+	}
+	if none, err := f.hub.LiveMany(t.Context(), nil); err != nil || len(none) != 0 {
+		t.Errorf("without orders: %v, %v", none, err)
 	}
 }
 

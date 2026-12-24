@@ -383,7 +383,7 @@ func TestReloadsAfterTenLostRaces(t *testing.T) {
 
 func TestExpiredOfferMovesToTheNextRider(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, Config{OfferTTL: 100 * time.Millisecond, ReofferAfter: 400 * time.Millisecond})
+	f := newFixture(t, Config{OfferTTL: 100 * time.Millisecond, ReofferAfter: time.Minute})
 	order := f.ready(t, time.Minute)
 	first, second := f.riderAt(t, 100), f.riderAt(t, 200)
 	expire := func() {
@@ -410,7 +410,8 @@ func TestExpiredOfferMovesToTheNextRider(t *testing.T) {
 	if n := scan[int](t, f, `SELECT sum(load)::int FROM riders`); n != 0 {
 		t.Errorf("%d slots are taken with no offer open", n)
 	}
-	f.exec(t, `SELECT pg_sleep(0.4)`)
+	// A minute goes by. Sleeping through a short window instead fails on a slow machine.
+	f.exec(t, `UPDATE offers SET expires_at = expires_at - interval '1 minute' WHERE order_id = $1`, order)
 	f.makeDue(t, order)
 	f.runOnce(t)
 	if got := f.offeredTo(t, order); got != first {

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"time"
 
@@ -48,40 +49,58 @@ func (s *Store) OrderChanged(ctx context.Context, id uuid.UUID) {
 	}
 }
 
-// Position returns where a rider was last seen, or nil when nobody knows. A rider
-// who was only seeded has no rider:{id} hash, but is in the geo index until the
-// sweeper takes them for offline.
-func (s *Store) Position(ctx context.Context, id uuid.UUID) (*Position, error) {
+// positionBatch is how many riders one round trip to Redis asks for.
+const positionBatch = 500
+
+// Positions returns where riders were last seen, without those of whom nobody
+// knows. A rider who was only seeded has no rider:{id} hash, but is in the geo index
+// until the sweeper takes them for offline. When Redis fails, it returns what it
+// has so far with the error.
+func (s *Store) Positions(ctx context.Context, ids ...uuid.UUID) (map[uuid.UUID]*Position, error) {
+	out := make(map[uuid.UUID]*Position, len(ids))
+	for batch := range slices.Chunk(ids, positionBatch) {
+		if err := s.positions(ctx, batch, out); err != nil {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) positions(ctx context.Context, ids []uuid.UUID, out map[uuid.UUID]*Position) error {
 	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
-	var last *goredis.SliceCmd
-	var place *goredis.GeoPosCmd
+	members := make([]string, len(ids))
+	last := make([]*goredis.SliceCmd, len(ids))
+	var places *goredis.GeoPosCmd
 	var seen *goredis.FloatSliceCmd
 	_, err := s.rdb.Pipelined(ctx, func(p goredis.Pipeliner) error {
-		last = p.HMGet(ctx, s.riderKey(id), "lat", "lng", "ts", "v")
-		place = p.GeoPos(ctx, s.geoKey(), id.String())
-		seen = p.ZMScore(ctx, s.seenKey(), id.String())
+		for i, id := range ids {
+			members[i] = id.String()
+			last[i] = p.HMGet(ctx, s.riderKey(id), "lat", "lng", "ts", "v")
+		}
+		places = p.GeoPos(ctx, s.geoKey(), members...)
+		seen = p.ZMScore(ctx, s.seenKey(), members...)
 		return nil
 	})
 	if err != nil {
-		return nil, fmt.Errorf("load position: %w", err)
+		return fmt.Errorf("load positions: %w", err)
 	}
-	if fields := last.Val(); len(fields) == 4 && fields[0] != nil {
-		var numbers [4]float64
-		for i, field := range fields {
-			text, _ := field.(string)
-			if numbers[i], err = strconv.ParseFloat(text, 64); err != nil {
-				return nil, fmt.Errorf("position of rider %s: %w", id, err)
+	for i, id := range ids {
+		if fields := last[i].Val(); len(fields) == 4 && fields[0] != nil {
+			var numbers [4]float64
+			for j, field := range fields {
+				text, _ := field.(string)
+				if numbers[j], err = strconv.ParseFloat(text, 64); err != nil {
+					return fmt.Errorf("position of rider %s: %w", id, err)
+				}
 			}
+			out[id] = newPosition(numbers[0], numbers[1], numbers[2], numbers[3])
+		} else if at := places.Val(); len(at) == len(ids) && at[i] != nil {
+			out[id] = newPosition(at[i].Latitude, at[i].Longitude, seen.Val()[i], eta.DefaultSpeed)
+			out[id].Seeded = true
 		}
-		return newPosition(numbers[0], numbers[1], numbers[2], numbers[3]), nil
 	}
-	if at := place.Val(); len(at) == 1 && at[0] != nil {
-		p := newPosition(at[0].Latitude, at[0].Longitude, seen.Val()[0], eta.DefaultSpeed)
-		p.Seeded = true
-		return p, nil
-	}
-	return nil, nil
+	return nil
 }
 
 // DecodePosition reads a message from a LocationChannel.
