@@ -265,10 +265,13 @@ func TestCheck(t *testing.T) {
 
 func TestPingToEvent(t *testing.T) {
 	s := newStory("anna")
-	s.ride("anna", 10, 25)
+	s.ride("anna", 5, 25)
 	s.trips = []*trip{{events: []sighting{
+		{at: sec(8), kind: riderAssigned, rider: "anna"},
+		{at: sec(8.1), kind: "location", rider: "anna", place: point{5, 5}},             // from before the customer knew anna
 		{at: sec(10.2), kind: "location", rider: "anna", place: point{10, 10.00000001}}, // rounded on the way
 		{at: sec(15.4), kind: "location", rider: "anna", place: point{15, 15}},
+		{at: sec(19), kind: "location", rider: "anna", place: point{15, 15}},
 		{at: sec(20.1), kind: "eta", rider: "anna", place: point{20, 20}},
 		{at: sec(20.2), kind: "location", rider: "ben", place: point{20, 20}},
 		{at: sec(24), kind: "location", rider: "anna", place: point{24, 24}}, // nobody was there

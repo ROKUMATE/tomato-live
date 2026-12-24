@@ -215,7 +215,9 @@ func checkLocations(h *history, t *trip, wins []*offer) []violation {
 }
 
 // pingToEvent returns how long it took from each ping until a customer saw that
-// place, for every follower who did.
+// place, for every follower who did. When a rider is assigned, the customer sees
+// where they were at their last ping. That one was sent before the customer could
+// see it, so it says nothing about speed.
 func (h *history) pingToEvent() (took []time.Duration) {
 	const same = 1e-7 // degrees, a centimetre
 	byRider := map[string][]ping{}
@@ -225,13 +227,18 @@ func (h *history) pingToEvent() (took []time.Duration) {
 		}
 	}
 	for _, t := range h.trips {
+		seen := map[moment]bool{} // a rider who stands still is seen there again
+		known := slices.IndexFunc(t.events, func(e sighting) bool { return e.rider != "" })
 		for _, e := range t.events {
 			if e.kind != "location" {
 				continue
 			}
 			for _, p := range byRider[e.rider] {
-				if math.Abs(p.at.Lat-e.place.Lat) < same && math.Abs(p.at.Lng-e.place.Lng) < same && e.at >= p.sent && e.at < p.sent+pingEvery {
-					took = append(took, e.at-p.sent)
+				if math.Abs(p.at.Lat-e.place.Lat) < same && math.Abs(p.at.Lng-e.place.Lng) < same && p.sent >= t.events[known].at && e.at >= p.sent {
+					if !seen[p.sent] {
+						seen[p.sent] = true
+						took = append(took, e.at-p.sent)
+					}
 					break
 				}
 			}
