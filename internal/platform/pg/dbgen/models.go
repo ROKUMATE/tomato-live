@@ -21,6 +21,7 @@ type DispatchJob struct {
 	OrderID uuid.UUID
 	RunAt   time.Time
 	ReadyAt time.Time
+	Waiting bool
 }
 
 type Offer struct {

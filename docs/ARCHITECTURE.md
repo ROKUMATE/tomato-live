@@ -85,7 +85,7 @@ CONTEXT.md                living state, decisions, what's next
 - `orders(id, customer_id, restaurant_id, rider_id null, status, payment_status, items jsonb, total numeric(12,2), pickup_lat/lng, drop_lat/lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at)` with `UNIQUE (customer_id, idempotency_key)`
 - `order_events(id bigserial, order_id, type, from_status, to_status, actor_role, actor_id, data jsonb, at)`: append-only, feeds the timeline, support answers and delay reasons
 - `offers(id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at)`, status `PENDING | ACCEPTED | DECLINED | EXPIRED | REVOKED`
-- `dispatch_jobs(order_id pk, run_at, ready_at)`
+- `dispatch_jobs(order_id pk, run_at, ready_at, waiting)`, with an index on `(waiting, ready_at)`
 - `payment_events(id text pk, order_id, amount, received_at)`
 
 The index that makes double assignment impossible even if the code has a bug:
@@ -173,11 +173,13 @@ Scaling answer: 4,000 riders every 5s is 800 writes/s. This script did about 67,
 UPDATE dispatch_jobs SET run_at = clock_timestamp() + interval '5 seconds'
 WHERE order_id = (
   SELECT order_id FROM dispatch_jobs WHERE run_at <= clock_timestamp()
-  ORDER BY ready_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+  ORDER BY waiting, ready_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING order_id;
 ```
 
-If a worker dies, the lease runs out and another picks the order up. `ORDER BY ready_at` serves the longest-waiting order first when slots are scarce.
+If a worker dies, the lease runs out and another picks the order up. `ready_at` serves the longest-waiting order first when slots are scarce.
+
+**Why `waiting` comes first.** An order that found nobody free is tried again every second. With 2,000 of those, oldest first, 8 workers never got to a new order, even when a rider stood at its door. So the job remembers how its last try ended: finding nobody sets `waiting`, and an offer, an open offer or a decline clears it. Orders that aren't waiting go first. Waiting ones still go longest-waiting first among themselves. The price: while slots are scarce and new orders keep coming, a new order can take a slot that an older one was waiting for.
 
 **Tick, step A (settle), one tx**
 1. `SELECT status, rider_id FROM orders WHERE id=$1 FOR UPDATE`. Not READY, or already has a rider: delete the job, done.
@@ -189,9 +191,9 @@ If a worker dies, the lease runs out and another picks the order up. `ORDER BY r
 2. `UPDATE riders SET load = load + 1 WHERE id=$1 AND load < capacity RETURNING id`. No row: roll back, next candidate.
 3. Insert the offer with `expires_at = clock_timestamp() + 30s`, set the job's `run_at` to match, commit.
 4. Unique violation on `one_live_offer`: roll back and stop. Another worker already offered it.
-5. No candidate at all: a transaction of its own locks the order, deletes the job if the order is finished, does nothing if it has a live offer by now, and sets `run_at` to the **next whole second** of the database clock.
+5. No candidate at all: a transaction of its own locks the order, deletes the job if the order is finished, does nothing if it has a live offer by now, and sets `waiting`, and `run_at` to the **next whole second** of the database clock.
 
-**Why the next whole second (changed from `clock_timestamp() + 1s`).** `ORDER BY ready_at` can only choose between orders that are due at the same time. With +1s each waiting order keeps a phase of its own. A has waited 10 minutes and is due at 1.0 and 2.0. B has waited 2 seconds and is due at 1.9. A slot frees at 1.5, B wakes up alone at 1.9 and takes it, and A finds nobody at 2.0. This can go on for ever. When all of them are due on the second, the longest-waiting order is leased first. What remains: a brand-new READY order is tried at once, so it can still take a slot that was freed within that second.
+**Why the next whole second (changed from `clock_timestamp() + 1s`).** Ordering by `ready_at` can only choose between orders that are due at the same time. With +1s each waiting order keeps a phase of its own. A has waited 10 minutes and is due at 1.0 and 2.0. B has waited 2 seconds and is due at 1.9. A slot frees at 1.5, B wakes up alone at 1.9 and takes it, and A finds nobody at 2.0. This can go on for ever. When all of them are due on the second, the longest-waiting order is leased first. What remains is the price above: a brand-new READY order is tried at once, before all of them.
 
 If 10 candidates in a row turn out to be full, or the list ends, the free riders are loaded again. A worker gives up after 5s, when its lease ends. When Redis doesn't answer, the order is tried again on the next second, but that is not recorded as "no rider".
 

@@ -14,6 +14,7 @@ import (
 
 	"github.com/ROKUMATE/tomato-live/internal/platform/clock"
 	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
+	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 	"github.com/ROKUMATE/tomato-live/internal/testkit"
 )
@@ -344,6 +345,90 @@ func TestLongestWaitingOrderGoesFirst(t *testing.T) {
 	f.runOnce(t)
 	if f.offeredTo(t, older) != rider || f.offeredTo(t, newer) != uuid.Nil {
 		t.Error("the slot did not go to the order that waited longest")
+	}
+}
+
+// Only an order that found nobody free goes behind the new ones, and only until
+// something else happens to it.
+func TestWhoCountsAsWaiting(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, Config{OfferTTL: 50 * time.Millisecond})
+	order := f.ready(t, 0)
+	assertWaiting := func(after string, want bool) {
+		t.Helper()
+		if got := scan[bool](t, f, `SELECT waiting FROM dispatch_jobs WHERE order_id = $1`, order); got != want {
+			t.Errorf("after %s: waiting is %t", after, got)
+		}
+	}
+	setWaiting := func() {
+		t.Helper()
+		f.exec(t, `UPDATE dispatch_jobs SET waiting = true WHERE order_id = $1`, order)
+	}
+	assertWaiting("READY", false)
+	f.runOnce(t)
+	assertWaiting("finding nobody", true)
+
+	f.riderAt(t, 100)
+	f.makeDue(t, order)
+	if _, ok, err := f.Lease(t.Context()); !ok || err != nil {
+		t.Fatalf("lease: %t, %v", ok, err)
+	}
+	assertWaiting("a lease", true)
+	f.makeDue(t, order)
+	f.runOnce(t)
+	assertWaiting("an offer", false)
+
+	setWaiting()
+	f.makeDue(t, order)
+	f.runOnce(t) // the offer is still open
+	assertWaiting("going back to sleep", false)
+
+	setWaiting()
+	if err := dbgen.New(f.pool).RunJobNow(t.Context(), order); err != nil {
+		t.Fatal(err)
+	}
+	assertWaiting("a decline", false)
+}
+
+// Every waiting order is tried again every second. 2,500 of them are more than 8
+// workers can do in that time, so without an order of their own the new ones
+// would never be reached.
+func TestNewOrderIsNotStarved(t *testing.T) {
+	t.Parallel()
+	const waiting = 2500
+	f := newFixture(t, Config{Workers: 8})
+	elsewhere := north(200_000) // nobody is there
+	f.exec(t, `
+		WITH placed AS (
+			INSERT INTO orders (customer_id, restaurant_id, status, payment_status, items, total, pickup_lat, pickup_lng,
+			                    drop_lat, drop_lng, idempotency_key, request_hash, ready_at)
+			SELECT customer_id, restaurant_id, 'READY', 'PAID', '[]', 100, $2, $3, 12.98, 77.6, 'waiting ' || i, '',
+			       clock_timestamp() - interval '10 minutes'
+			FROM orders, generate_series(1, $4) i WHERE id = $1
+			RETURNING id, ready_at)
+		INSERT INTO dispatch_jobs (order_id, ready_at, waiting) SELECT id, ready_at, true FROM placed`,
+		f.ready(t, time.Hour), elsewhere.Lat, elsewhere.Lng, waiting)
+
+	ctx, stop := context.WithCancel(t.Context())
+	stopped := make(chan struct{})
+	go func() { f.Run(ctx); close(stopped) }()
+	defer func() { stop(); <-stopped }()
+	time.Sleep(2 * time.Second) // the workers are in the middle of them
+
+	rider := f.riderAt(t, 100)
+	// The hour-old order at this kitchen takes one of the rider's two slots.
+	order := f.ready(t, 0)
+	f.Nudge()
+	for deadline := time.Now().Add(20 * time.Second); f.offeredTo(t, order) != rider; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("the new order got no offer within 20s")
+		}
+	}
+	took := scan[float64](t, f, `SELECT extract(epoch FROM f.created_at - o.ready_at)::float8
+		FROM orders o JOIN offers f ON f.order_id = o.id WHERE o.id = $1`, order)
+	t.Logf("offered after %.3fs, with %d orders waiting", took, waiting)
+	if took > 1 {
+		t.Errorf("the new order got its offer after %.3fs, want within 1s", took)
 	}
 }
 
