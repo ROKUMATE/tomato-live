@@ -85,7 +85,7 @@ CONTEXT.md                living state, decisions, what's next
 - `orders(id, customer_id, restaurant_id, rider_id null, status, payment_status, items jsonb, total numeric(12,2), pickup_lat/lng, drop_lat/lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at)` with `UNIQUE (customer_id, idempotency_key)`
 - `order_events(id bigserial, order_id, type, from_status, to_status, actor_role, actor_id, data jsonb, at)`: append-only, feeds the timeline, support answers and delay reasons
 - `offers(id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at)`, status `PENDING | ACCEPTED | DECLINED | EXPIRED | REVOKED`
-- `dispatch_jobs(order_id pk, run_at, ready_at, waiting)`, with an index on `(waiting, ready_at)`
+- `dispatch_jobs(order_id pk, run_at, ready_at, waiting)`, with an index in the order in which workers lease (section 7)
 - `payment_events(id text pk, order_id, amount, received_at)`
 
 The index that makes double assignment impossible even if the code has a bug:
@@ -174,13 +174,15 @@ Scaling answer: 4,000 riders every 5s is 800 writes/s. This script did about 67,
 UPDATE dispatch_jobs SET run_at = clock_timestamp() + interval '5 seconds'
 WHERE order_id = (
   SELECT order_id FROM dispatch_jobs WHERE run_at <= clock_timestamp()
-  ORDER BY waiting, ready_at LIMIT 1 FOR UPDATE SKIP LOCKED)
+  ORDER BY waiting, CASE WHEN waiting THEN run_at END, ready_at LIMIT 1 FOR UPDATE SKIP LOCKED)
 RETURNING order_id;
 ```
 
 If a worker dies, the lease runs out and another picks the order up. `ready_at` serves the longest-waiting order first when slots are scarce.
 
 **Why `waiting` comes first.** An order that found nobody free is tried again every second. With 2,000 of those, oldest first, 8 workers never got to a new order, even when a rider stood at its door. So the job remembers how its last try ended: finding nobody sets `waiting`, and an offer, an open offer or a decline clears it. Orders that aren't waiting go first. Waiting ones still go longest-waiting first among themselves. The price: while slots are scarce and new orders keep coming, a new order can take a slot that an older one was waiting for.
+
+**Why `run_at` comes next for waiting orders.** They all come due on the same whole second, so `ready_at` decides, as long as the workers can try all of them within that second. When there are more, the oldest are due again before the rest had a turn. If they went first again, the rest would never be tried, even with a free rider next door. That happens as soon as the oldest can't be served at all, like the leftovers of a test run whose riders are gone (section 6). So an order that has been due for longer goes first, and every waiting order gets its turn.
 
 **Tick, step A (settle), one tx**
 1. `SELECT status, rider_id FROM orders WHERE id=$1 FOR UPDATE`. Not READY, or already has a rider: delete the job, done.

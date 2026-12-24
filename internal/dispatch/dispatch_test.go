@@ -478,11 +478,28 @@ func TestLongestWaitingOrderGoesFirst(t *testing.T) {
 	}
 }
 
+// When there are more waiting orders than the workers can try in a second, the
+// oldest are due again before the others had their turn. A rider who is free then
+// helps nobody if the oldest, whom they can't serve, are always tried first.
+func TestEveryWaitingOrderGetsItsTurn(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t, Config{})
+	oldest, older, newer := f.ready(t, time.Hour), f.ready(t, 10*time.Minute), f.ready(t, time.Second)
+	// The oldest was tried in the last second, and the other two were not reached.
+	f.exec(t, `UPDATE dispatch_jobs SET waiting = true,
+		run_at = (SELECT date_trunc('second', clock_timestamp())) - CASE WHEN order_id = $1 THEN interval '0' ELSE interval '1 second' END`, oldest)
+	for i, want := range []uuid.UUID{older, newer, oldest} {
+		if got, ok, err := f.Lease(t.Context()); !ok || err != nil || got != want {
+			t.Fatalf("lease %d: got %s, %t, %v, want %s", i+1, got, ok, err, want)
+		}
+	}
+}
+
 // Only an order that found nobody free goes behind the new ones, and only until
 // something else happens to it.
 func TestWhoCountsAsWaiting(t *testing.T) {
 	t.Parallel()
-	f := newFixture(t, Config{OfferTTL: 50 * time.Millisecond})
+	f := newFixture(t, Config{})
 	order := f.ready(t, 0)
 	assertWaiting := func(after string, want bool) {
 		t.Helper()

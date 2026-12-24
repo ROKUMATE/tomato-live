@@ -22,6 +22,7 @@ Working:
 ## Decisions
 
 - **New orders go before waiting ones** (`dispatch_jobs.waiting`, section 7; the user's choice). With 2,500 waiting orders and 8 workers a new one is offered within about 0.02s. Before, it got no offer within 20s. `TestNewOrderIsNotStarved`.
+- **Waiting orders take turns** (`LeaseJob`, section 7). Among them the one that has been due for longest goes first, and the longest-waiting one only within the same second. With `ready_at` alone, 600 leftovers of an earlier run at the same place kept 8 workers so busy that an order that had waited once was never tried again, although a rider of its own batch was free. `TestEveryWaitingOrderGetsItsTurn`.
 - **Every call to `/api/eval/actors` is a batch** (`users.eval_batch`, section 6; the user's choice). It outranks refused and seeded, and riders of another batch count as a last resort for the 5 km circle too, so the search looks up to 8 km for a rider of the order's own batch first. `TestLeftoverRidersComeLast`, `TestLeftoverOrdersLeaveTheNextTestAlone`, `TestBatchesThatStillMatch`.
 - **The two fixes share migration 00003.** Neither touches a lock or a guard.
 - **Simulator, lost orders:** every order that is created and not delivered when `--wait` is over counts as lost, also one that still waits for a rider. From outside there is no telling a slow dispatch from one that dropped the order.
@@ -56,7 +57,7 @@ Working:
 
 ## Known gaps
 
-- **READY orders are never dropped.** Leftovers of old test runs are tried every second for ever. They no longer disturb anybody, but thousands of them cost CPU.
+- **READY orders are never dropped.** Leftovers of old test runs are tried again and again for ever. New orders don't notice, but every waiting order has to share the workers with them. Measured with 8 workers, Docker on a laptop, and all leftovers at the same place: a waiting order got a rider who had become free within about 1.5s with 1,000 leftovers, and 7s with 2,500.
 - **A leftover rider can still cost an order 30s.** When all riders of its own batch are full, an order in its first minute as READY may be offered to a rider of an earlier run who was seen within the last minute. Nobody answers. It follows from the 60s rule, and ends a minute after the earlier run. The other way round, a leftover order can take a rider of the new run during its own first minute.
 - **Batches can't help when riders and restaurants come from separate calls.** Such an order has no riders of its own, so everybody nearby will do, leftovers included.
 - **In a lasting shortage new orders win.** They are tried at once and go first, so an old order can wait until the stream of new ones thins out.
