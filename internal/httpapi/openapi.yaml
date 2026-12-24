@@ -717,9 +717,11 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [status]
+                required: [status, version]
                 properties:
                   status: {type: string, enum: [ok]}
+                  version: {type: string, description: "The git commit that is running, or `dev`"}
+              example: {status: ok, version: 7a2b806c1f0e5d9b8a7643210fedcba987654321}
 
   /readyz:
     get:

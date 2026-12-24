@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sync"
@@ -19,9 +20,12 @@ type Dependency struct {
 }
 
 // healthz says the process is up. It checks nothing else, so that a database
-// outage doesn't get the process restarted.
-func healthz(w http.ResponseWriter, r *http.Request) {
-	respond.JSON(r.Context(), w, http.StatusOK, map[string]string{"status": "ok"})
+// outage doesn't get the process restarted. A deployment finds out from the version
+// whether the new code is running.
+func healthz(version string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		respond.JSON(r.Context(), w, http.StatusOK, map[string]string{"status": "ok", "version": version})
+	}
 }
 
 // readyz says whether every dependency answers.
@@ -36,6 +40,10 @@ func readyz(deps []Dependency) http.HandlerFunc {
 			wg.Go(func() { errs[i] = dep.Ping(ctx) })
 		}
 		wg.Wait()
+		if err := errors.Join(errs...); respond.HungUp(r.Context(), err) {
+			respond.Error(r.Context(), w, err)
+			return
+		}
 
 		checks := make(map[string]any, len(deps))
 		ready := true

@@ -1,0 +1,85 @@
+# Production, on top of docker-compose.yml:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml up
+#
+# Needs VERSION (the commit, also the tag of the image) and SITE_HOST (the public
+# name). scripts/deploy.sh sets both, `make prod` does it for this machine.
+#
+# Docker writes its own firewall rules, ahead of ufw's. A published port is open to
+# the internet whatever ufw says, so Caddy is the only one that publishes any.
+#
+# The limits are for 2 vCPU and 4 GB: 2.5 GB at most for the containers. The rest is
+# for the system and for building the next release next to the running one.
+
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: {max-size: 10m, max-file: "3"}
+  ulimits:
+    nofile: {soft: 65536, hard: 65536}
+
+services:
+  caddy:
+    <<: *common
+    image: caddy:2.11-alpine
+    environment:
+      SITE_HOST: ${SITE_HOST:?set it to the public hostname}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp" # HTTP/3
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data # the certificates: Let's Encrypt limits how many we get
+      - caddy-config:/config
+    mem_limit: 256m
+    depends_on:
+      app: {condition: service_healthy}
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, http://127.0.0.1:2020/]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    <<: *common
+    image: tomato-live:${VERSION:?set it to the commit}
+    ports: !reset []
+    environment:
+      GOMEMLIMIT: 640MiB # below mem_limit, so that Go collects garbage instead of dying
+    mem_limit: 768m
+
+  # Runs once per start of the stack, so it is not restarted.
+  migrate:
+    <<: *common
+    image: tomato-live:${VERSION:?set it to the commit}
+    restart: "no"
+    mem_limit: 256m
+
+  postgres:
+    <<: *common
+    ports: !reset []
+    command:
+      - postgres
+      - -cmax_connections=100
+      - -cshared_buffers=512MB
+      - -ceffective_cache_size=1536MB
+      - -cwork_mem=8MB
+      - -cmaintenance_work_mem=128MB
+      - -cmax_wal_size=2GB
+      - -crandom_page_cost=1.1
+    shm_size: 128m
+    mem_limit: 1280m
+    stop_grace_period: 30s
+
+  # noeviction: a full Redis must refuse a ping rather than forget a rider.
+  redis:
+    <<: *common
+    ports: !reset []
+    command: [redis-server, --save, "", --appendonly, "no", --maxmemory, 192mb, --maxmemory-policy, noeviction]
+    mem_limit: 256m
+
+volumes:
+  caddy-data:
+  caddy-config:

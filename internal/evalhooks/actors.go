@@ -190,6 +190,9 @@ func (s *Service) create(ctx context.Context, in actorsRequest, near geo.Point, 
 	// Nobody tells the tests where the riders are, so riders who never ping must
 	// still get offers.
 	if err := s.locations.Seed(ctx, places); err != nil {
+		if respond.HungUp(ctx, err) {
+			return out, err
+		}
 		slog.WarnContext(ctx, "could not place the new riders", "error", err)
 		return out, riders.ErrStoreDown
 	}

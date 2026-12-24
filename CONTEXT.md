@@ -4,7 +4,7 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA) and 6 (support, delay reasons) are built. Step 6 is on branch `step-6-support`. With it, every mandatory requirement of the brief is there.
+Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA) and 6 (support, delay reasons) are merged. Step 7 (deployment) is on branch `step-7-deploy`. Every mandatory requirement of the brief is there. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
 
 Working:
 - Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
@@ -18,10 +18,32 @@ Working:
 - **Race suite** in `test/race` (G1), two copies of the app on one database. `make race` runs it 20 times.
 - **Simulator** in `cmd/sim` (G2), over HTTP only. `history.go` is its record, `check.go` the rules, both free of I/O. The linter forbids it and `test/contract` to import `internal/`.
 - **Stream tests** in `internal/httpapi/track_test.go` run through the real `httpapi.Serve` with its timeouts. The load test and the goroutine count are not parallel, on purpose. Hub tests with a movable clock are in `internal/track`.
-- CI: lint, sqlc check, tests with `-race`, the race suite 3 times, build, `make dev`, a short simulation, and `make contract`.
+- **Deployment** (`docker-compose.prod.yml`, `deploy/`, `scripts/`; ARCHITECTURE section 2). `deploy/on-server.sh` is the part that runs on the server, and every release brings its own copy. `scripts/verify-live.sh` checks a deployment from outside; its own checks are `test/contract/live_test.go` (build tag `live`). `test/deploy/run.sh` tries all of it against a container that stands in for the server.
+- CI: lint, shellcheck, sqlc check, tests with `-race`, the race suite 3 times, build, `make dev`, a short simulation, `make contract`, and the production stack with `make contract` through Caddy.
+
+## Only a real server can prove
+
+Everything else about the deployment was tried on a laptop. Still open until the day:
+
+- **The public certificate.** Here Caddy signs its own. Let's Encrypt needs a real name and an open port 80.
+- **The firewall of the cloud provider.** Here only Docker's own rules were tested: ports 5432, 6379 and 8080 are closed from another machine.
+- **A reboot.** Restarting the stand-in container starts systemd, Docker and the stack again, but no kernel.
+- **Swap.** `swapon` is a stub in the stand-in, because swap belongs to the kernel of the machine around it.
+- **Speed on 2 vCPU and 4 GB**, also while a release is being built next to the running one. The limits in `docker-compose.prod.yml` are calculated, not measured. The laptop has 10 cores.
+- **The language model.** No test has used a real key.
 
 ## Decisions
 
+- **`deploy.sh SERVER HOSTNAME` takes arguments, not variables.** Bash sets `$HOSTNAME` itself, so a forgotten one would deploy under the name of the laptop.
+- **A bad certificate doesn't roll back.** The app is healthy then, and going back would not help. `deploy.sh` exits with 2.
+- **`on-server.sh` finishes without SSH** (`tee -p` to `/opt/tomato/last-run.log`), or a lost connection would leave a broken release running. `lose_connection` in `test/deploy/run.sh`.
+- **The stand-in server masks `systemd-binfmt`.** That service empties a list in the kernel that all containers share, and then no amd64 image runs on the laptop any more.
+- **Going back doesn't migrate back.** So a migration must leave a schema that the release before can work with. `never-ready` in `test/deploy/run.sh`.
+- **`reset-data.sh` keeps the certificates**, because Let's Encrypt gives only a few per week.
+- **The key goes in with a new container, not a restart**, which would keep the old environment.
+- **No automatic reboot** after security updates. It would cut every stream, maybe in front of the judges.
+- **A client that hangs up is a 499 only if the error is a cancellation too.** Something that really broke at the same moment stays an error. The connection is cut, because net/http would answer with an empty 200. `TestHangUpIsNotAServerError`.
+- **Support throws away every mention of what nobody does**, even "I can't give refunds" (`promise.go`). Two templates changed for it: one said that a payment "is due to be refunded", and nobody pays it back.
 - **Unpaid orders are not in `/api/ops/delays`** (the user's choice). They have no promise, so its count of `PAYMENT_PENDING` is always 0. Support still gives that reason.
 - **Templates are in English only** (the user's choice), also for a question in Hindi.
 - **The placeholders are checked, not the filled text**, against facts that are read again after the model has answered. `TestStatusChangesWhileTheModelThinks`.
@@ -89,16 +111,20 @@ Working:
 - **A rider who never pings disappears from `GET` after 60s**, when the sweeper takes them out of `geo:riders`. The ETA is then that of a rider whose position nobody knows. A stream that is already open keeps the last position.
 - **The ETA of an order notices the rider's other order up to 5s late**, with the next read, because nobody publishes to it.
 - **While Redis hangs, a status change can take 1s longer**: publishing waits that long before it gives up.
-- **The checker guards statuses, numbers, times, and "on time" about a late order.** Another false claim, such as a promised refund, is forbidden only by the prompt. Statuses are recognised in English, Hindi and Hinglish. Other scripts are thrown away, but not other languages in Latin letters.
+- **The checker guards statuses, numbers, times, promises, and "on time" about a late order.** Another false claim, such as "it's raining", is forbidden only by the prompt. It works with lists of words, so an unusual wording can slip through. Statuses are recognised in English, Hindi and Hinglish. Other scripts are thrown away, but not other languages in Latin letters.
 - **The filled-in words are English**, so the model's Hindi and Hinglish answers mix both languages: "Aapka order: accepted and being prepared."
 - **Anybody can use up the daily limit** of the model. Then everybody gets templates until midnight UTC.
 - **The delay report looks at every candidate of 24 hours for every page**, 5,000 at most.
 - Streams aren't limited per user, and an open one doesn't end when its token expires. Rate limits come with section 11.
 - The race test that restarts Redis needs Docker. It is skipped when `TEST_REDIS_URL` is set.
 - Orders accepted before step 5 have no `promised_at`.
+- **`REFUND_DUE` is only a mark.** Nobody pays the money back, and support doesn't say that anybody will.
+- **A deployment takes the site away for about a second** (measured on the stand-in), because Caddy is replaced too. While only the app is replaced, requests wait up to 5s. Open streams are cut and browsers connect again.
+- **There are no backups** of the server's database.
 - Menus can't be changed after registration.
 - Tokens can't be revoked. No rate limits except for support (section 11).
 
 ## What's next
 
-The mandatory part is complete. Left are the bonus features (section 11: rate limits, batching, surge), the optional frontend and a deployment. The deployment needs `ANTHROPIC_API_KEY` for worded answers, and the settings of `.env.example`.
+1. **Deployment day**: `docs/DEPLOY.md`. The GitHub repository is still private, and the brief wants it public.
+2. The bonus features (section 11: rate limits, batching, surge) and the optional frontend.

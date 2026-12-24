@@ -95,7 +95,8 @@ func newAPIWith(t *testing.T, o options) *api {
 
 	o.support.KeyPrefix, o.support.OfflineAfter, o.support.Live = testkit.RedisPrefix(), time.Minute, hub.LiveMany
 	deps := httpapi.Deps{
-		Auth: accounts,
+		Version: "abc123",
+		Auth:    accounts,
 		Orders: orders.NewService(pool, orders.Config{
 			EvalMode: !o.evalOff, Nudge: dispatcher.Nudge, Changed: store.OrderChanged, Live: hub.Live,
 		}),
@@ -485,8 +486,8 @@ func TestHealthAndReadiness(t *testing.T) {
 	}
 
 	a.pool.Close()
-	if rec := a.do(t, "GET", "/healthz", "", ""); rec.Code != http.StatusOK {
-		t.Errorf("/healthz must not depend on the database: got %d", rec.Code)
+	if rec := a.do(t, "GET", "/healthz", "", ""); rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"status":"ok","version":"abc123"}` {
+		t.Errorf("/healthz must have the version and not depend on the database: got %d, %s", rec.Code, rec.Body)
 	}
 	details := assertError(t, a.do(t, "GET", "/readyz", "", ""), http.StatusServiceUnavailable, "NOT_READY")
 	if details["postgres"] != "down" || details["redis"] != "ok" {

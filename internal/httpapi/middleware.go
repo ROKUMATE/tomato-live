@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -35,11 +36,21 @@ func requestID(next http.Handler) http.Handler {
 
 // accessLog writes one line per request. It logs the path without the query,
 // because the tracking stream takes its token as a query parameter.
+//
+// A request that ends without an answer because the client hung up is a 499. Its
+// connection is cut, or net/http would send an empty 200. Mostly nobody is there to
+// read that, but the server's own read limit cancels a request as well, and then
+// the client would take it for a success.
 func accessLog(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		start := time.Now()
 		ww := middleware.NewWrapResponseWriter(w, r.ProtoMajor)
+		hungUp := false
 		defer func() {
+			status := ww.Status()
+			if hungUp {
+				status = respond.StatusHungUp
+			}
 			level := slog.LevelInfo
 			if r.URL.Path == "/healthz" || r.URL.Path == "/readyz" {
 				level = slog.LevelDebug
@@ -47,13 +58,17 @@ func accessLog(next http.Handler) http.Handler {
 			slog.Log(r.Context(), level, "request",
 				"method", r.Method,
 				"path", r.URL.Path,
-				"status", ww.Status(),
+				"status", status,
 				"bytes", ww.BytesWritten(),
 				"duration_ms", time.Since(start).Milliseconds(),
 				"remote", r.RemoteAddr,
 			)
 		}()
 		next.ServeHTTP(ww, r)
+		if ww.Status() == 0 && errors.Is(r.Context().Err(), context.Canceled) {
+			hungUp = true
+			panic(http.ErrAbortHandler)
+		}
 	})
 }
 

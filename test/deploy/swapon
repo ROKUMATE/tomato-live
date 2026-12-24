@@ -1,0 +1,5 @@
+#!/bin/sh
+# See the Dockerfile. Reading is harmless, so that is the real one.
+case "$*" in *--show*) exit 0 ;; esac
+echo "swapon $*" >>/var/log/swapon-stub.log
+echo "(swapon is a stub in this container)"

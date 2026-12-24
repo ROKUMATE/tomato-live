@@ -31,6 +31,9 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/track"
 )
 
+// version is the commit of this build. The Dockerfile sets it.
+var version = "dev"
+
 const usage = "usage: tomato serve | tomato migrate [up|down|status]"
 
 func main() {
@@ -102,7 +105,8 @@ func serve(ctx context.Context) error {
 		return fmt.Errorf("listen: %w", err)
 	}
 	deps := httpapi.Deps{
-		Auth: accounts,
+		Version: version,
+		Auth:    accounts,
 		Orders: orders.NewService(pool, orders.Config{
 			EvalMode: cfg.EvalMode, Nudge: dispatcher.Nudge, Changed: locations.OrderChanged, Live: hub.Live,
 		}),
@@ -139,7 +143,7 @@ func serve(ctx context.Context) error {
 		slog.Warn("EVAL_MODE is on: anyone can create accounts at /api/eval/actors, and clients set prices")
 		deps.Eval = evalhooks.NewService(pool, accounts.Tokens(), locations)
 	}
-	slog.Info("listening", "addr", ln.Addr().String())
+	slog.Info("listening", "addr", ln.Addr().String(), "version", version)
 	return httpapi.Serve(ctx, ln, httpapi.NewRouter(deps), cfg.ShutdownTimeout)
 }
 

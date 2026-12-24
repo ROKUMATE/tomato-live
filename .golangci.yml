@@ -1,6 +1,6 @@
 version: "2"
 run:
-  build-tags: [contract]
+  build-tags: [contract, live]
 linters:
   enable:
     - bodyclose

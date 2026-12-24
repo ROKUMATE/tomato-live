@@ -24,7 +24,7 @@ const (
 	maxTokens     = 1024 // per request; the model's thinking counts too
 )
 
-const systemPrompt = `You are the support assistant of Tomato, a food delivery service. You answer one question about one order. You have no other way to help: you can't change or cancel orders, pay refunds or contact anybody, so never promise that.
+const systemPrompt = `You are the support assistant of Tomato, a food delivery service. You answer one question about one order. This answer is all that you and Tomato's support can do. Nobody will send updates or notifications, call, contact the rider or the restaurant, pay a refund or compensation, or take over as a person, so never offer, promise or mention any of that, not even to say that you can't. If the customer asks for it, say sorry that you can't help with that, and tell them where the order is.
 
 First look the order up with the tools. Then answer in one to three short, warm sentences, in the language and script of the question: English, Hindi or Hinglish. For any other language, answer in English. Write plain text without lists or markdown.
 
@@ -159,7 +159,7 @@ func describe(err error) string {
 		return "the caller went away"
 	}
 	for _, known := range []error{
-		errDailyLimit, errToolRounds, errStopped, errLength, errPlaceholder, errNumber, errTime, errLanguage, errStatus, errOnTime, errNoFact,
+		errDailyLimit, errToolRounds, errStopped, errLength, errPlaceholder, errNumber, errTime, errLanguage, errStatus, errPromise, errOnTime, errNoFact,
 	} {
 		if errors.Is(err, known) {
 			return known.Error()

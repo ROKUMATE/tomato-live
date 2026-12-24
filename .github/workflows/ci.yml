@@ -25,6 +25,13 @@ jobs:
       - run: make generate-check
       - run: go mod tidy -diff
 
+  scripts:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+      - run: shellcheck --version && make shellcheck
+
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 15
@@ -61,3 +68,24 @@ jobs:
       - run: make contract
       - if: failure()
         run: docker compose logs
+
+  # The stack of the deployment, with a certificate that Caddy makes up for localhost.
+  production:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: {go-version-file: go.mod}
+      - run: make prod
+      - name: Only Caddy publishes ports
+        run: |
+          open=$(docker ps --format '{{.Names}} {{.Ports}}' | grep -e '->')
+          echo "$open"
+          [ "$(cut -d' ' -f1 <<<"$open")" = tomato-prod-caddy-1 ]
+      - name: Contract tests through Caddy
+        run: |
+          curl -fsS --cacert bin/caddy-root.crt https://localhost/healthz | grep "$GITHUB_SHA"
+          SSL_CERT_FILE=$PWD/bin/caddy-root.crt make contract BASE_URL=https://localhost
+      - if: failure()
+        run: docker ps -a; for c in $(docker ps -aq); do docker logs "$c" 2>&1 | tail -100; done

@@ -3,7 +3,9 @@ WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
-RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/tomato ./cmd/tomato
+# The commit, for /healthz. After the download, so that a new one keeps its cache.
+ARG VERSION=dev
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$VERSION" -o /out/tomato ./cmd/tomato
 
 FROM alpine:3.24
 RUN adduser -D -u 10001 tomato

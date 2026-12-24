@@ -29,6 +29,7 @@ var (
 	errNumber      = errors.New("a number outside the placeholders")
 	errTime        = errors.New("a time outside the placeholders")
 	errStatus      = errors.New("claims a status that is not the real one")
+	errPromise     = errors.New("promises something that nobody does")
 	errOnTime      = errors.New("says that a late order is on time")
 	errLanguage    = errors.New("a script that the status check can't read")
 	errNoFact      = errors.New("does not use the placeholder that answers the question")
@@ -83,6 +84,9 @@ func check(text string, asked intent, f facts) error {
 		}
 		if timeWords.MatchString(words) {
 			return errTime
+		}
+		if promises.MatchString(words) {
+			return errPromise // before the claims: "refunded" would pass for a cancelled order
 		}
 		if (f.report.Late || f.report.RunningLate) && onTime.MatchString(words) {
 			return errOnTime

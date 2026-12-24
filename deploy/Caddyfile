@@ -1,0 +1,49 @@
+# HTTPS in front of the app. Caddy gets the certificate for SITE_HOST by itself, and
+# renews it. For localhost and *.internal it uses a certificate authority of its own.
+{
+	admin off
+	# A deployment replaces this container too. An open stream would hold it up until
+	# Docker kills it after 10s, and all that time nobody could connect.
+	grace_period 1s
+
+	# Every line that Caddy logs goes through this one logger, errors as well as
+	# requests. The query must never be in it, because /api/orders/{id}/track takes a
+	# token there. The path stays.
+	log {
+		output stdout
+		format filter {
+			wrap json
+			request>uri regexp \?.* ""
+			request>headers>Referer delete
+			resp_headers>Location delete
+		}
+	}
+}
+
+{$SITE_HOST} {
+	log
+
+	# Server-sent events: each one has to leave at once, so they are neither collected
+	# nor compressed.
+	@track path /api/orders/*/track
+	handle @track {
+		reverse_proxy app:8080 {
+			flush_interval -1
+			lb_try_duration 5s
+		}
+	}
+
+	handle {
+		encode zstd gzip
+		# While a deployment replaces the app, requests wait instead of failing.
+		reverse_proxy app:8080 {
+			lb_try_duration 5s
+		}
+	}
+}
+
+# For the healthcheck of the container.
+http://127.0.0.1:2020 {
+	bind 127.0.0.1
+	respond 200
+}

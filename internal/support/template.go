@@ -131,7 +131,7 @@ func template(asked intent, f facts) string {
 	case orders.Cancelled:
 		answer := "I'm sorry, your order was cancelled, so it won't be coming."
 		if f.order.PaymentStatus == orders.RefundDue {
-			answer += " What you paid is due to be refunded."
+			answer += " Our records show that you had already paid for it." // nobody pays it back yet, so we don't say so
 		}
 		return answer
 	case orders.Delivered:
@@ -149,7 +149,7 @@ func template(asked intent, f facts) string {
 		if f.order.PaymentStatus == orders.PaymentPending {
 			return first + " As soon as the payment comes through, the restaurant can start on it."
 		}
-		return first + " I'll be able to tell you more once they do."
+		return first + " You can ask me again at any time."
 	}
 
 	if !delayed {
