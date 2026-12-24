@@ -86,4 +86,4 @@ Working:
 
 ## What's next
 
-Step 6: AI support (M7), ARCHITECTURE section 10. `track.Hub.Live` gives the rider and the ETA for the tool `get_rider_and_eta`. "Why is it late?" compares with `orders.promised_at`, and finds the reasons in `order_events`.
+AI support (M7), ARCHITECTURE section 10, planned as step 7. `track.Hub.Live` gives the rider and the ETA for the tool `get_rider_and_eta`. "Why is it late?" compares with `orders.promised_at`, and finds the reasons in `order_events`.
