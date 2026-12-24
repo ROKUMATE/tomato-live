@@ -36,6 +36,8 @@ Everything else about the deployment was tried on a laptop. Still open until the
 
 - **`deploy.sh SERVER HOSTNAME` takes arguments, not variables.** Bash sets `$HOSTNAME` itself, so a forgotten one would deploy under the name of the laptop.
 - **A bad certificate doesn't roll back.** The app is healthy then, and going back would not help. `deploy.sh` exits with 2.
+- **`on-server.sh` finishes without SSH** (`tee -p` to `/opt/tomato/last-run.log`), or a lost connection would leave a broken release running. `lose_connection` in `test/deploy/run.sh`.
+- **The stand-in server masks `systemd-binfmt`.** That service empties a list in the kernel that all containers share, and then no amd64 image runs on the laptop any more.
 - **Going back doesn't migrate back.** So a migration must leave a schema that the release before can work with. `never-ready` in `test/deploy/run.sh`.
 - **`reset-data.sh` keeps the certificates**, because Let's Encrypt gives only a few per week.
 - **The key goes in with a new container, not a restart**, which would keep the old environment.
@@ -117,7 +119,7 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - The race test that restarts Redis needs Docker. It is skipped when `TEST_REDIS_URL` is set.
 - Orders accepted before step 5 have no `promised_at`.
 - **`REFUND_DUE` is only a mark.** Nobody pays the money back, and support doesn't say that anybody will.
-- **A deployment takes the app away for some seconds.** Requests wait up to 5s, open streams are cut and browsers connect again.
+- **A deployment takes the site away for about a second** (measured on the stand-in), because Caddy is replaced too. While only the app is replaced, requests wait up to 5s. Open streams are cut and browsers connect again.
 - **There are no backups** of the server's database.
 - Menus can't be changed after registration.
 - Tokens can't be revoked. No rate limits except for support (section 11).
