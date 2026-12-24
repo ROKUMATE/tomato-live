@@ -90,6 +90,7 @@ Working:
 - **The ETA of an order notices the rider's other order up to 5s late**, with the next read, because nobody publishes to it.
 - **While Redis hangs, a status change can take 1s longer**: publishing waits that long before it gives up.
 - **The checker guards statuses, numbers, times, and "on time" about a late order.** Another false claim, such as a promised refund, is forbidden only by the prompt. Statuses are recognised in English, Hindi and Hinglish. Other scripts are thrown away, but not other languages in Latin letters.
+- **The filled-in words are English**, so the model's Hindi and Hinglish answers mix both languages: "Aapka order: accepted and being prepared."
 - **Anybody can use up the daily limit** of the model. Then everybody gets templates until midnight UTC.
 - **The delay report looks at every candidate of 24 hours for every page**, 5,000 at most.
 - Streams aren't limited per user, and an open one doesn't end when its token expires. Rate limits come with section 11.

@@ -176,6 +176,21 @@ func TestFillKnowsThePlaceholdersOfCheck(t *testing.T) {
 	}
 }
 
+func TestFillStartsSentencesWithACapital(t *testing.T) {
+	f := factsOf("READY", NoRiderAvailable)
+	for text, want := range map[string]string{
+		"I'm sorry. {{delay_reason}}.":  "I'm sorry. It is taking longer than usual to find a free rider.",
+		"{{status}}! {{ status }}":      "Ready and waiting for a rider! Ready and waiting for a rider",
+		"माफ़ कीजिए। {{delay_reason}}।": "माफ़ कीजिए। It is taking longer than usual to find a free rider।",
+		"I'm sorry: {{delay_reason}}.":  "I'm sorry: it is taking longer than usual to find a free rider.",
+		"Your order is {{status}}. Bye": "Your order is ready and waiting for a rider. Bye",
+	} {
+		if got := f.fill(text); got != want {
+			t.Errorf("%q became %q, want %q", text, got, want)
+		}
+	}
+}
+
 func TestIntent(t *testing.T) {
 	for question, want := range map[string]intent{
 		"Where is my order?":   {where: true},

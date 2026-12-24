@@ -3,6 +3,7 @@ package support
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"strings"
 	"time"
 
@@ -97,11 +98,23 @@ func spell(d time.Duration) string {
 	}
 }
 
+// startsSentence finds a placeholder at the start of a sentence, with what is before it.
+var startsSentence = regexp.MustCompile(`(?:^|[.!?।\n])\s*\{\{[a-z_]+\}\}`)
+
 // fill puts the facts into a text that check has passed.
 func (f facts) fill(text string) string {
-	return strings.TrimSpace(strings.NewReplacer(
+	words := strings.NewReplacer(
 		statusPlaceholder, f.statusWords(), etaPlaceholder, f.etaWords(), delayPlaceholder, f.delayWords(),
-	).Replace(canonical(text)))
+	)
+	text = startsSentence.ReplaceAllStringFunc(canonical(text), func(start string) string {
+		before, _, _ := strings.Cut(start, "{{")
+		filled := words.Replace(strings.TrimPrefix(start, before))
+		if filled == "" {
+			return before
+		}
+		return before + strings.ToUpper(filled[:1]) + filled[1:] // our own words, in ASCII
+	})
+	return strings.TrimSpace(words.Replace(text))
 }
 
 const noOrderAnswer = "I couldn't find an order of yours yet. Once you have placed one, ask me here and I'll tell you where it is."
