@@ -17,6 +17,7 @@ const (
 	minJWTSecretBytes     = 32
 	minAdminPasswordBytes = 12
 	maxPasswordBytes      = 72 // bcrypt ignores anything longer
+	maxRadius             = 100_000
 )
 
 // Config is everything `tomato serve` needs.
@@ -43,6 +44,18 @@ type Config struct {
 	// EvalMode opens /api/eval/actors to anyone and trusts prices sent by
 	// clients. Never turn it on in production.
 	EvalMode bool
+
+	// OfferTTL is how long a rider has to accept.
+	OfferTTL time.Duration
+	// OfflineAfter is how long a rider may be silent and still get offers.
+	OfflineAfter time.Duration
+	// DispatchWorkers is how many orders this process dispatches at once. 0 turns
+	// dispatch off here, for a copy that only serves the API.
+	DispatchWorkers int
+	// Riders are looked for within DispatchRadius metres of the restaurant, and
+	// within DispatchMaxRadius when nobody there is free.
+	DispatchRadius    float64
+	DispatchMaxRadius float64
 }
 
 // Load reads the settings for `tomato serve`. Pass os.Getenv.
@@ -51,7 +64,7 @@ func Load(getenv func(string) string) (Config, error) {
 	c := Config{
 		HTTPAddr:        r.optional("HTTP_ADDR", ":8080"),
 		DatabaseURL:     r.databaseURL(),
-		DBMaxConns:      r.dbMaxConns(),
+		DBMaxConns:      int32(r.integer("DB_MAX_CONNS", 30, 1, 1000)), //nolint:gosec // at most 1000
 		RedisURL:        r.url("REDIS_URL", "redis://localhost:6379/0", "redis", "rediss"),
 		JWTSecret:       r.jwtSecret(),
 		LogLevel:        r.logLevel(),
@@ -61,6 +74,15 @@ func Load(getenv func(string) string) (Config, error) {
 		AutoAcceptOnPayment: r.boolean("AUTO_ACCEPT_ON_PAYMENT", true),
 		MockPayments:        r.boolean("MOCK_PAYMENTS", false),
 		EvalMode:            r.boolean("EVAL_MODE", false),
+
+		OfferTTL:          r.duration("OFFER_TTL", 30*time.Second),
+		OfflineAfter:      r.duration("OFFLINE_AFTER", 60*time.Second),
+		DispatchWorkers:   r.integer("DISPATCH_WORKERS", 8, 0, 200),
+		DispatchRadius:    float64(r.integer("DISPATCH_RADIUS_M", 5000, 1, maxRadius)),
+		DispatchMaxRadius: float64(r.integer("DISPATCH_MAX_RADIUS_M", 8000, 1, maxRadius)),
+	}
+	if c.DispatchMaxRadius < c.DispatchRadius {
+		r.problem("DISPATCH_MAX_RADIUS_M must not be smaller than DISPATCH_RADIUS_M")
 	}
 	c.AdminEmail, c.AdminPassword = r.admin()
 	return c, r.err()
@@ -136,13 +158,13 @@ func (r *reader) webhookSecret() string {
 	return v
 }
 
-func (r *reader) dbMaxConns() int32 {
-	n, err := strconv.ParseInt(r.optional("DB_MAX_CONNS", "30"), 10, 32)
-	if err != nil || n < 1 || n > 1000 {
-		r.problem("DB_MAX_CONNS must be a whole number from 1 to 1000")
-		return 0
+func (r *reader) integer(name string, fallback, lowest, highest int) int {
+	n, err := strconv.Atoi(r.optional(name, strconv.Itoa(fallback)))
+	if err != nil || n < lowest || n > highest {
+		r.problem("%s must be a whole number from %d to %d", name, lowest, highest)
+		return fallback
 	}
-	return int32(n)
+	return n
 }
 
 func (r *reader) boolean(name string, fallback bool) bool {

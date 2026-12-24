@@ -3,6 +3,7 @@ SHELL := /bin/bash
 .DEFAULT_GOAL := help
 
 BASE_URL ?= http://localhost:8080
+RACE_COUNT ?= 20
 BIN      := $(CURDIR)/bin
 COMPOSE  := docker compose
 
@@ -32,12 +33,16 @@ logs: ## Follow the app's logs
 	     -e "s/^POSTGRES_PASSWORD=$$/POSTGRES_PASSWORD=$$(openssl rand -hex 16)/" .env.example > .env
 	@echo "created .env with new random secrets"
 
+# The race suite runs last and alone: next to the other packages it overloads a
+# small CI machine.
 test: ## All Go tests with -race, on real Postgres and Redis
-	go test -race -count=1 ./...
+	go test -race -count=1 $$(go list ./... | grep -v /test/race)
+	go test -race -count=1 ./test/race/...
 
-race: ## Dispatch race tests, 20 times
-	@if ! grep -rqs '^func Test' test/race; then echo "race: NOT RUN: there are no dispatch race tests yet"; exit 1; fi
-	go test -race -count=20 ./test/race/...
+# The Make of macOS (3.81) ignores .SHELLFLAGS. Without pipefail the exit code is
+# grep's, which is 0 even when a test fails.
+race: ## Dispatch race tests, 20 times (RACE_COUNT=n changes that)
+	set -o pipefail; go test -race -count=$(RACE_COUNT) -timeout 30m -v ./test/race/... | grep -vE '^=== (RUN|PAUSE|CONT)'
 
 lint: $(GOLANGCI_LINT) ## golangci-lint, and no now() in SQL
 	$(GOLANGCI_LINT) run ./...

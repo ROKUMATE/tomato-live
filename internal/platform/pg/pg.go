@@ -17,7 +17,13 @@ import (
 	"github.com/ROKUMATE/tomato-live/db"
 )
 
-const connectTimeout = 5 * time.Second
+const (
+	connectTimeout = 5 * time.Second
+	// maxIdleInTransaction frees the locks of a process that vanished with its host
+	// in the middle of a transaction. Postgres would otherwise wait for TCP to give
+	// up on it, which can take hours, and dispatch would wait for that order.
+	maxIdleInTransaction = "10s"
+)
 
 // Connect opens a pool of at most maxConns connections and checks that the
 // database answers.
@@ -27,6 +33,7 @@ func Connect(ctx context.Context, url string, maxConns int32) (*pgxpool.Pool, er
 		return nil, fmt.Errorf("parse database url: %w", err)
 	}
 	cfg.MaxConns = maxConns
+	cfg.ConnConfig.RuntimeParams["idle_in_transaction_session_timeout"] = maxIdleInTransaction
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
 		return nil, fmt.Errorf("open postgres pool: %w", err)

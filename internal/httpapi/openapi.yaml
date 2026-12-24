@@ -16,6 +16,8 @@ tags:
     description: Accounts and tokens
   - name: orders
     description: Restaurants, orders and their status
+  - name: riders
+    description: Rider locations and offers
   - name: payments
     description: The payment webhook and a mock provider
   - name: eval
@@ -113,10 +115,11 @@ paths:
         of the menu's first dish for an unknown item without one. Otherwise unknown items are a 400.
 
         **Dropoff.** Without one, the order goes to your stored location; with neither, it is a 400.
-        A street address sent as text can't be placed on a map, and is ignored.
+        A street address can't be placed on a map: text in `delivery_address` is ignored. Text in
+        `dropoff`, `delivery_location` or `drop` is a 400, or ignored with `EVAL_MODE=true`.
 
-        **Aliases.** `restaurantId`; `qty`; `unit_price`; `delivery_location`, `delivery_address`, `drop`.
-        Unknown fields are ignored.
+        **Aliases.** `restaurantId`; `item_id` and `id` for `menu_item_id`; `qty`; `unit_price`;
+        `delivery_location`, `delivery_address`, `drop`; `latitude` and `longitude`. Unknown fields are ignored.
       security: [{bearerAuth: []}]
       parameters:
         - name: Idempotency-Key
@@ -255,6 +258,115 @@ paths:
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '500': {$ref: '#/components/responses/Internal'}
 
+  /api/riders/{id}/location:
+    parameters:
+      - {$ref: '#/components/parameters/RiderID'}
+    post:
+      tags: [riders]
+      operationId: pingLocation
+      summary: Say where a rider is
+      description: |
+        Send one every 5 seconds. A rider who is silent for 60 seconds goes offline and gets no offers
+        until the next ping. The time is the server's. Riders only for themselves; admins for anyone.
+      security: [{bearerAuth: []}]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [lat, lng]
+              description: '`latitude` and `longitude` are accepted as aliases'
+              properties:
+                lat: {type: number, format: double, minimum: -85.05, maximum: 85.05}
+                lng: {type: number, format: double, minimum: -180, maximum: 180}
+            example: {lat: 12.9716, lng: 77.5946}
+      responses:
+        '200':
+          description: Recorded
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: {type: string, enum: [ok]}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/LocationsDown'}
+
+  /api/riders/{id}/offers:
+    parameters:
+      - {$ref: '#/components/parameters/RiderID'}
+    get:
+      tags: [riders]
+      operationId: listOffers
+      summary: Offers the rider can still answer
+      description: |
+        Poll it every second or so. An offer disappears once it is answered, cancelled, or 30 seconds old.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Open offers, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [offers]
+                properties:
+                  offers:
+                    type: array
+                    items: {$ref: '#/components/schemas/Offer'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /api/riders/{id}/offers/{offerId}/accept:
+    parameters:
+      - {$ref: '#/components/parameters/RiderID'}
+      - {$ref: '#/components/parameters/OfferID'}
+    post:
+      tags: [riders]
+      operationId: acceptOffer
+      summary: Take the order
+      description: |
+        The order's `rider_id` becomes this rider, who then moves it to PICKED_UP and DELIVERED.
+        Repeating a successful accept returns the same answer. The database clock decides what is too late.
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/OfferAnswer'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/OfferNotFound'}
+        '409': {$ref: '#/components/responses/OfferClosed'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /api/riders/{id}/offers/{offerId}/decline:
+    parameters:
+      - {$ref: '#/components/parameters/RiderID'}
+      - {$ref: '#/components/parameters/OfferID'}
+    post:
+      tags: [riders]
+      operationId: declineOffer
+      summary: Leave the order to another rider
+      description: |
+        The next rider gets the offer at once. This rider is asked again only if nobody else is free,
+        after 15 seconds. Repeating a decline returns the same answer.
+      security: [{bearerAuth: []}]
+      responses:
+        '200': {$ref: '#/components/responses/OfferAnswer'}
+        '400': {$ref: '#/components/responses/BadRequest'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '404': {$ref: '#/components/responses/OfferNotFound'}
+        '409': {$ref: '#/components/responses/OfferClosed'}
+        '500': {$ref: '#/components/responses/Internal'}
+
   /api/restaurants:
     get:
       tags: [orders]
@@ -382,7 +494,8 @@ paths:
       summary: Create riders, restaurants and customers, with tokens
       description: |
         Needs no token, so it is a 404 unless the server runs with `EVAL_MODE=true`.
-        Restaurants are placed within 1 km of `near`, and customers within 3 km.
+        Riders and restaurants are placed within 1 km of `near`, and customers within 3 km. Riders are
+        online for a minute without a ping, but rank after every rider who has really sent one.
       requestBody:
         required: true
         content:
@@ -424,6 +537,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
         '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/LocationsDown'}
 
   /healthz:
     get:
@@ -477,6 +591,17 @@ components:
       in: path
       required: true
       schema: {type: string, format: uuid}
+    RiderID:
+      name: id
+      in: path
+      required: true
+      description: The rider's user id
+      schema: {type: string, format: uuid}
+    OfferID:
+      name: offerId
+      in: path
+      required: true
+      schema: {type: string, format: uuid}
     Limit:
       name: limit
       in: query
@@ -517,6 +642,35 @@ components:
               request_id: 7b0c7a54-4c5c-4a0e-9a55-0d6f3c1c2f11
     BodyTooLarge:
       description: '`BODY_TOO_LARGE`: the body is larger than 1 MB'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    OfferAnswer:
+      description: The answered offer
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [offer_id, order_id, status, answered_at]
+            properties:
+              offer_id: {type: string, format: uuid}
+              order_id: {type: string, format: uuid}
+              status: {type: string, enum: [ACCEPTED, DECLINED]}
+              answered_at: {type: string, format: date-time}
+    OfferNotFound:
+      description: '`OFFER_NOT_FOUND`: this rider never had such an offer'
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    OfferClosed:
+      description: |
+        `OFFER_EXPIRED`: the 30 seconds are over.
+        `OFFER_NOT_AVAILABLE`: the offer was answered the other way, or the order was cancelled
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+    LocationsDown:
+      description: '`LOCATION_STORE_UNAVAILABLE`: rider locations are not available right now'
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
@@ -672,6 +826,17 @@ components:
               name: {type: string}
               price: {$ref: '#/components/schemas/Money'}
 
+    Offer:
+      type: object
+      required: [offer_id, order_id, expires_at, distance_m, pickup, dropoff]
+      properties:
+        offer_id: {type: string, format: uuid}
+        order_id: {type: string, format: uuid}
+        expires_at: {type: string, format: date-time}
+        distance_m: {type: integer, description: Metres from the rider to the restaurant when the offer was made}
+        pickup: {$ref: '#/components/schemas/Point'}
+        dropoff: {$ref: '#/components/schemas/Point'}
+
     WebhookResult:
       type: object
       required: [received, duplicate]
@@ -688,6 +853,7 @@ components:
 
     Point:
       type: object
+      description: '`latitude` and `longitude` are accepted as aliases in requests'
       required: [lat, lng]
       properties:
         lat: {type: number, format: double, minimum: -90, maximum: 90}

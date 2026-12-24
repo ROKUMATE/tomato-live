@@ -2,6 +2,7 @@
 package geo
 
 import (
+	"fmt"
 	"math"
 	"math/rand/v2"
 )
@@ -15,26 +16,43 @@ type Point struct {
 }
 
 // Input is a position as a client sends it, where either half may be missing.
+// The long names are aliases of the short ones, which win.
 type Input struct {
-	Lat *float64 `json:"lat"`
-	Lng *float64 `json:"lng"`
+	Lat       *float64 `json:"lat"`
+	Lng       *float64 `json:"lng"`
+	Latitude  *float64 `json:"latitude"`
+	Longitude *float64 `json:"longitude"`
 }
 
-// Point returns the position. It adds to problems, under field, what is wrong
-// with it.
+// Empty reports whether in has no coordinate at all.
+func (in Input) Empty() bool {
+	return in.Lat == nil && in.Lng == nil && in.Latitude == nil && in.Longitude == nil
+}
+
+// Point returns the position. It adds what is wrong with it to problems, as
+// field.lat and field.lng, or as lat and lng when field is empty.
 func (in Input) Point(field string, problems map[string]string) Point {
-	var p Point
-	if in.Lat == nil || *in.Lat < -90 || *in.Lat > 90 {
-		problems[field+".lat"] = "must be between -90 and 90"
-	} else {
-		p.Lat = *in.Lat
+	if field != "" {
+		field += "."
 	}
-	if in.Lng == nil || *in.Lng < -180 || *in.Lng > 180 {
-		problems[field+".lng"] = "must be between -180 and 180"
-	} else {
-		p.Lng = *in.Lng
+	return Point{
+		Lat: degrees(field+"lat", 90, problems, in.Lat, in.Latitude),
+		Lng: degrees(field+"lng", 180, problems, in.Lng, in.Longitude),
 	}
-	return p
+}
+
+func degrees(field string, limit float64, problems map[string]string, names ...*float64) float64 {
+	for _, v := range names {
+		if v == nil {
+			continue
+		}
+		if *v < -limit || *v > limit {
+			break
+		}
+		return *v
+	}
+	problems[field] = fmt.Sprintf("must be between -%g and %g", limit, limit)
+	return 0
 }
 
 // RandomWithin returns a random point at most radius metres from p, spread
