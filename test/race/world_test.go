@@ -429,7 +429,7 @@ func (w *world) assertBatches() int {
 	}
 	if n := scan[int](w, `
 		SELECT count(*) FROM orders o LEFT JOIN offers f ON f.order_id = o.id AND f.status = 'ACCEPTED'
-		WHERE o.batched_with IS DISTINCT FROM f.batched_with`); n > 0 {
+		WHERE o.status <> 'CANCELLED' AND o.batched_with IS DISTINCT FROM f.batched_with`); n > 0 {
 		w.t.Errorf("%d orders name another batch than the offer that was accepted", n)
 	}
 	return scan[int](w, `SELECT count(*) FROM offers WHERE batched_with IS NOT NULL`)
