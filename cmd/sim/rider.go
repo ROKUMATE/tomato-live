@@ -44,6 +44,9 @@ type offerBody struct {
 	OrderID string `json:"order_id"`
 	Pickup  point  `json:"pickup"`
 	Dropoff point  `json:"dropoff"`
+
+	BatchedWith string `json:"batched_with"` // null reads as ""
+	Surge       bool   `json:"surge"`
 }
 
 // tardy is an offer that will be accepted too late.
@@ -120,7 +123,7 @@ func (r *rider) look() {
 	for _, b := range body.Offers {
 		f := r.open[b.OfferID]
 		if f == nil {
-			f = &offer{id: b.OfferID, order: b.OrderID, rider: r.ID, before: r.poll, seen: now}
+			f = &offer{id: b.OfferID, order: b.OrderID, rider: r.ID, before: r.poll, seen: now, batchedWith: b.BatchedWith, surge: b.Surge}
 			s.h.offered(f)
 			fresh = append(fresh, b)
 		}

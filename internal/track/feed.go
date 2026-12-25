@@ -161,11 +161,11 @@ func (f *feed) read(ctx context.Context) error {
 		known.prep = prep[order.RestaurantID]
 	}
 	if onTheWay(order) {
-		ahead, err := f.hub.ahead(ctx, order)
+		routes, err := f.hub.routes(ctx, order)
 		if err != nil {
 			return err
 		}
-		known.ahead = ahead[order.ID]
+		known.route = routes[*order.RiderID]
 		// First follow, then look: a ping in between is not lost.
 		f.hub.follow(f, *order.RiderID)
 		f.see(f.hub.positions(ctx, *order.RiderID)[*order.RiderID])

@@ -47,6 +47,7 @@ services:
     image: tomato-live:${VERSION:?set it to the commit}
     ports: !reset []
     environment:
+      TRUSTED_PROXY: "true" # only Caddy can reach the app, and it adds the client's address
       GOMEMLIMIT: 640MiB # below mem_limit, so that Go collects garbage instead of dying
     mem_limit: 768m
 

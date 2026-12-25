@@ -58,19 +58,22 @@ One Go binary, clear modules. Postgres holds the truth. Redis holds only what ca
 ```
 cmd/tomato/main.go        serve | migrate
 cmd/sim/main.go           simulator (G2)
+cmd/demo                  shows each bonus feature on a running server
 internal/httpapi          router, middleware, error envelope, openapi.yaml, /docs
 internal/auth             JWT, roles
 internal/orders           state machine, idempotency, service
 internal/payments         signature, webhook, mock provider
 internal/riders           location store, offers endpoints
 internal/dispatch         queue, worker, candidate search
+internal/surge            where riders are scarce
+internal/ratelimit        limits per account and per IP address
 internal/track            SSE hub, ETA
 internal/support          tools, LLM client, checker, delay classifier
 internal/evalhooks        /api/eval/actors (EVAL_MODE only)
 internal/platform         config, pg, redis, clock
 db/migrations, db/queries
 deploy/                   Caddyfile, and the part of the scripts that runs on the server
-scripts/                  server setup, deploy, live checks
+scripts/                  server setup, deploy, live checks, demos
 test/deploy               a container that stands in for the server, to try the scripts
 web/                      frontend, built into the binary with go:embed
 test/contract             black-box tests against BASE_URL
@@ -87,9 +90,9 @@ CONTEXT.md                living state, decisions, what's next
 - `customers(id pk → users, lat, lng)`: the stored address. There is a row only when the customer gave one
 - `restaurants(id pk → users, lat, lng, prep_minutes, menu jsonb)`
 - `riders(id pk → users, capacity int, load int default 0, CHECK (load BETWEEN 0 AND capacity))`
-- `orders(id, customer_id, restaurant_id, rider_id null, status, payment_status, items jsonb, total numeric(12,2), pickup_lat/lng, drop_lat/lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at)` with `UNIQUE (customer_id, idempotency_key)`
+- `orders(id, customer_id, restaurant_id, rider_id null, status, payment_status, items jsonb, total numeric(12,2), pickup_lat/lng, drop_lat/lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with null)` with `UNIQUE (customer_id, idempotency_key)`
 - `order_events(id bigserial, order_id, type, from_status, to_status, actor_role, actor_id, data jsonb, at)`: append-only, feeds the timeline, support answers and delay reasons
-- `offers(id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at)`, status `PENDING | ACCEPTED | DECLINED | EXPIRED | REVOKED`
+- `offers(id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with null, surge_ratio null, surge)`, status `PENDING | ACCEPTED | DECLINED | EXPIRED | REVOKED`
 - `dispatch_jobs(order_id pk, run_at, ready_at, waiting)`, with an index in the order in which workers lease (section 7)
 - `payment_events(id text pk, order_id, amount, received_at)`
 
@@ -158,7 +161,7 @@ return 1
 - The script is sent by its SHA, and in full when Redis has forgotten it, as after a restart. Latitudes beyond ±85.05 are a 400, because Redis GEO refuses them. When Redis doesn't answer within a second, the ping is a 503.
 - The store takes a key prefix, used for every key and channel. It is empty in production; tests share one Redis and each has its own.
 - **Offline** = `riders:seen` score older than 60s. Dispatch checks this at query time, so it's right even if the sweeper is late. A sweeper every 5s removes stale members from `geo:riders`, `riders:seen` and `riders:seeded`. It is one Lua script: if it read first and deleted later, it could remove a rider who pinged in between.
-- **Nearest:** `GEOSEARCH geo:riders FROMLONLAT lng lat BYRADIUS 5000 m ASC COUNT 50 WITHDIST`, drop offline riders, then keep those with `load < capacity` from Postgres. If all 50 are full, double COUNT and search again. After two empty rounds, or as soon as the whole circle has been seen, widen the radius to 8 km.
+- **Nearest:** `GEOSEARCH geo:riders FROMLONLAT lng lat BYRADIUS 5000 m ASC COUNT 50 WITHDIST`, drop offline riders, then keep those with `load < capacity` from Postgres. If all 50 are full, double COUNT and search again. After two empty rounds, or as soon as the whole circle has been seen, widen the radius to 8 km, and in a surge to 12 km (section 11). A rider who can take two orders on one trip goes to the front of their rank.
 - **Seeded riders.** `/api/eval/actors` doesn't tell the tests where riders are. In EVAL_MODE, place new riders within 1 km of `near`, mark them seen now, and add them to `riders:seeded`. Rank them after every rider who has really pinged. A real ping removes the mark. So when the search finds only seeded riders it goes on doubling COUNT: 50 seeded riders next to the restaurant could otherwise hide the one who pings, just behind them. Seeding writes no `rider:{id}` hash, or the jump from the made-up position to the first ping would count as speed.
 - **Isolation between test runs.** The judges may call `/api/eval/actors` many times at one place. So every call is a batch, and an order belongs to the batch of its restaurant. Riders of the same batch come first, before refused and seeded are even looked at, and the search goes on past strangers, up to 8 km, to find one. Riders of another batch are used only while the order has been READY for less than 60s, or when its own batch has no riders at all. So leftover orders don't take the riders of the next test, leftover riders don't get its orders while it has a free rider, and a test that creates riders and restaurants in two calls still works. An account without a batch, so every real one, matches everybody: in production the rule does nothing. It decides only which riders a search returns. The locks and the guards are the same.
 - **Redis loss:** every rider pings again within 5s, so the index rebuilds itself. No order or assignment lives only in Redis.
@@ -232,12 +235,13 @@ SELECT status, rider_id FROM orders WHERE id = $order FOR UPDATE;
 UPDATE offers SET status='ACCEPTED', responded_at=clock_timestamp()
  WHERE id=$offer AND rider_id=$rider AND status='PENDING' AND expires_at > clock_timestamp()
  RETURNING id;                       -- no row → 409 OFFER_EXPIRED / OFFER_NOT_AVAILABLE
-UPDATE orders SET rider_id=$rider WHERE id=$order AND status='READY' AND rider_id IS NULL;
+UPDATE orders SET rider_id=$rider, batched_with=$offer.batched_with
+ WHERE id=$order AND status='READY' AND rider_id IS NULL;
 ```
 
 The same rider repeating a successful accept gets 200 with the same body, because phones retry. `GET /riders/:id/offers` returns only PENDING offers that haven't expired by the database clock.
 
-**What was tested.** This exact locking protocol was run against Postgres 16 with 100 riders, 300 orders arriving at once at 5 hotspots, 20 workers, every accept sent three times in parallel, 12% ignored offers, 12% accepts around the deadline, and 15 cancels. Offer timeout was shortened to 0.6s to force more races. Over 5 runs: 0 double assignments, 0 capacity breaches, 0 deadlocks, 0 leaked slots, 0 stuck orders. A naive read-then-write version of the same run accepted 272 orders more than once and put 11 orders on a capacity-2 rider. That test used Python. The Go code passes the same scenario in `test/race`, split over two copies of the app.
+**What was tested.** This exact locking protocol was run against Postgres 16 with 100 riders, 300 orders arriving at once at 5 hotspots, 20 workers, every accept sent three times in parallel, 12% ignored offers, 12% accepts around the deadline, and 15 cancels. Offer timeout was shortened to 0.6s to force more races. Over 5 runs: 0 double assignments, 0 capacity breaches, 0 deadlocks, 0 leaked slots, 0 stuck orders. A naive read-then-write version of the same run accepted 272 orders more than once and put 11 orders on a capacity-2 rider. That test used Python. The Go code passes the same scenario in `test/race`, split over two copies of the app, with the bonus features on and with them off.
 
 ## 8. Tracking and ETA
 
@@ -261,6 +265,8 @@ The same rider repeating a successful accept gets 200 with the same body, becaus
 **ETA** = travel to restaurant (or remaining prep time, whichever is longer) + 2 min handoff + travel to customer + extra stops if the rider is carrying a second order. Travel = haversine × 1.35 ÷ speed, with speed the smoothed `v` clamped to 3–10 m/s so a red light doesn't push the ETA to infinity. With no rider yet, assume a 2 km approach. No ping for 20s sets `stale: true` and keeps the last ETA. Never negative, and 0 on delivery.
 
 With two orders, the rider delivers what they carry before the next pickup, and otherwise goes by which order they accepted first. So a new order never delays an earlier one. Each stop for another customer costs its way and 2 minutes at the door. A seeded rider has no `rider:{id}` hash: their position comes from `geo:riders`, always as `stale`.
+
+**Batched orders** (section 11) are one stop at the restaurant, one handoff there, and then the customers in the order in which the rider accepted them. That stays so between the two pickups, whichever comes first: otherwise the ETA would for a moment send the rider away with one order and back for the other. Only a rider who pings from more than 200 m away after a pickup has really left without the rest. Then the rule above applies, and what stayed behind is one stop again.
 
 **Promise.** `orders.promised_at` is set once, when the order becomes ACCEPTED: the ETA of that moment, so with a full prep time and no rider yet, plus 5 minutes. An order is late after that.
 
@@ -317,11 +323,55 @@ Each comes with its evidence ("ready at 14:02, first offer at 14:09, no free rid
 
 ## 11. Bonus features
 
-Each one is behind an env flag, so it can be turned off if it disturbs the main flow.
+Each one has a flag, on by default, so it can be turned off if it disturbs the main flow. None of them touches the locking protocol, the capacity guard or `one_live_offer`. Batching and surge only change which riders the search returns, and in what order.
 
-1. **Rate limiting:** Redis token bucket per token subject (login by IP). Orders 600/min, pings 60/min. 429 with `Retry-After`. (Support has its own limit already, section 10.) The order limit is high because the judges' 300 orders may come from one customer.
-2. **Batching:** if a rider already assigned to an order from the **same restaurant**, not yet picked up, has a free slot and the two drops are within 1.5 km, offer them the second order, provided they are at most 500 m further away than the nearest rider. The 500 m cap keeps "nearest" tests passing.
-3. **Surge:** per ~1 km cell, demand = READY orders without a rider, supply = free slots. When demand/supply > 1.5, start at the wider radius and offer to riders about to finish nearby. Show the ratio on the ops map.
+### Rate limiting (`RATE_LIMIT`)
+
+A token bucket in Redis, one Lua script on Redis's own clock, which holds a minute's worth of requests and refills evenly.
+
+| Requests | Per minute | Counted by |
+|---|---|---|
+| `POST /api/orders` | 600 | account |
+| `POST /api/riders/:id/location` | 600 | account |
+| Every `GET` with a token | 30,000 | account |
+| Everything else with a token | 3,000 | account |
+| Login and register together | 60 | IP address |
+| `POST /api/eval/actors` | 120 | IP address |
+| `POST /api/payments/webhook` | none, its signature protects it | |
+| `POST /api/support/ask` | its own limit, section 10 | account |
+
+- The numbers are high because the judges' 300 orders may come from one customer at one address, and their pings from one machine.
+- 429 `RATE_LIMITED` in the envelope, with `Retry-After`. Every limited route sends `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`: the seconds until the bucket is full again.
+- At most 1,000 open tracking streams per account, counted in this process: 429 `TOO_MANY_STREAMS`.
+- **The client's address** is that of the connection. Behind Caddy that would be Caddy for everybody, so with `TRUSTED_PROXY=true`, which only the production stack sets, it is the **last** entry of `X-Forwarded-For`: the one that Caddy added. Everything before it came from the client. An IPv6 address counts as its /64, because one customer has all of those.
+- **Without Redis nobody is refused.** The limiter waits 500ms at most, logs it, and doesn't ask again for a second. Limits protect the service, so they must not take it down.
+
+### Batching (`BATCHING`)
+
+A rider is preferred for an order when they
+1. have accepted another order from the same restaurant and not picked it up yet,
+2. have a free slot,
+3. would bring it at most 1.5 km from where the other one goes (3 km in a surge), and
+4. are at most 500 m further from the restaurant than the nearest free rider **of the same rank** (section 6), and not outside the largest circle of the search.
+
+They go to the front of their rank, never before a better one. The search stops at the first good rider, so riders with such an order whom it has not seen are looked up by id. The 500 m keep "nearest" true for the tests and for the customer.
+
+- `offers.batched_with` holds the other order, and `orders.batched_with` the same once the offer is accepted. `CreateOffer` looks at the other order once more in its own statement, without a lock: if it has been picked up since the search, the offer is made without the note.
+- **No foreign key on `batched_with`.** Its check would lock the other order (KEY SHARE) while the transaction holds the rider's row. Delivering or cancelling that order locks the same two the other way round. With the key in place, `TestBatchWhileTheFirstOrderEnds` finds the deadlock.
+- Only an accepted order makes a pair. Two orders whose offers are open at the same time can go to one rider, but nobody marks them.
+- The ETA of a pair is in section 8.
+
+### Surge (`SURGE`)
+
+Every 2s, in the background, the meter counts in cells of about 1 km:
+- **Demand:** orders that have been READY for less than 10 minutes and have no rider. Older ones are leftovers.
+- **Supply:** `capacity - load` of every rider who is online, plus the slots that open offers hold. So an open offer counts on both sides: its order is still waiting and its slot still there. Otherwise the offers of a surge would make it look worse.
+
+Each cell is judged together with the 8 around it. It surges with **at least 5** orders and more than **1.5 per slot**. Without the minimum a single order without a rider would be a surge, and reach riders outside the normal radius. The ratio is `demand / max(supply, 1)`.
+
+Dispatch reads the latest result from memory. In a surge the search has a third circle, `DISPATCH_SURGE_RADIUS_M` (12 km), after those of 5 and 8 km, so it still takes the nearest, and goes far only when nobody nearer is free. Each offer records `surge` and `surge_ratio`. A result older than 10s counts as none: when measuring fails, dispatch works as without the feature.
+
+`GET /api/ops/surge` (admins) lists every cell with an order or a rider. Rows of cells have different numbers of columns, so that a cell is as wide as it is high at every latitude.
 
 ## 12. API conventions
 
@@ -331,11 +381,11 @@ Error envelope everywhere, including 404, 405 and panics:
 {"error":{"code":"ILLEGAL_TRANSITION","message":"Order is DELIVERED and cannot move to ACCEPTED","details":{},"request_id":"…"}}
 ```
 
-400 malformed or failed validation, 401 no or bad token, 403 wrong role or not yours, 404, 409 state conflict, 422 semantic mismatch, 429. A rider can only use their own `:id` (admins excepted). Admins come from env config, never from public signup.
+400 malformed or failed validation, 401 no or bad token, 403 wrong role or not yours, 404, 409 state conflict, 422 semantic mismatch, 429 with `Retry-After` (section 11). A rider can only use their own `:id` (admins excepted). Admins come from env config, never from public signup.
 
 A client that hangs up gets no answer, and its request is a 499 in the logs, not a 500. `GET /healthz` returns the commit that is running as `version`.
 
-Also: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/riders/:id/offers/:offerId/decline`, `GET /api/orders` (role-scoped list), `GET /api/restaurants`, `GET /healthz`, `GET /readyz`.
+Also: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/riders/:id/offers/:offerId/decline`, `GET /api/orders` (role-scoped list), `GET /api/restaurants`, `GET /api/ops/surge`, `GET /healthz`, `GET /readyz`.
 
 ## 13. Walkthrough answers
 
@@ -345,4 +395,4 @@ Also: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/riders/:id/o
 
 **How do location writes scale?** Pings never touch Postgres. Each is one Lua call that overwrites four small Redis keys, so memory grows with riders, not pings. When one node isn't enough, shard the geo index by zone.
 
-**Weak points to admit.** Redis is a single node, so losing it blinds dispatch for about 5s. ETA uses straight-line distance × 1.35, not real roads. The queue polls Postgres, which is fine at this volume but not at 100×.
+**Weak points to admit.** Redis is a single node, so losing it blinds dispatch for about 5s, and nobody is rate limited until it is back. ETA uses straight-line distance × 1.35, not real roads. The queue polls Postgres, which is fine at this volume but not at 100×.

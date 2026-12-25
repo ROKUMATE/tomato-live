@@ -9,7 +9,7 @@ Run the three parts in order. Keep going after a failure, so that the report is 
 
 ## 1. Race tests
 
-`make race > race.txt 2>&1` takes about 5 minutes and needs Docker. `RACE_COUNT=3` is what CI runs; it is no replacement for 20 after a change to the protocol.
+`make race > race.txt 2>&1` takes about 7 minutes and needs Docker. Then the same with `FLAGS=off`, which turns the bonus features off. Not both at once: they would slow each other down. `RACE_COUNT=3` is what CI runs; it is no replacement for 20 after a change to the protocol.
 
 What the tests prove, in `test/race/race_test.go`:
 
@@ -23,6 +23,8 @@ What the tests prove, in `test/race/race_test.go`:
 | `TestWorkerDiesAfterLeasing`, `TestWorkerDiesBeforeCommitting` | A dead worker costs time, not an order or a slot |
 | `TestRedisRestart` | Dispatch recovers when riders ping again |
 | `TestRidersWhoPingBeatSeededRiders` | Seeded riders come last, even 60 of them |
+| `TestBatchWhileTheFirstOrderEnds` | The first order of a pair is cancelled or delivered while the second is offered or accepted: 0 deadlocks |
+| `TestOneSlotForTwoOrdersOfARestaurant` | Batching wants two orders on one rider, and the guard lets one in |
 | `TestDeadlocksAreCounted` | The deadlock counter that the first test trusts does move |
 
 Each `TestEverybodyAtOnce` logs what its run contained. A run that "had no ..., so it proves nothing" is a FAIL of the test, not of dispatch: make the load harder, don't delete the check.
@@ -47,6 +49,7 @@ It knows the server by its HTTP API only, so it runs against a deployment too. I
 | `over_capacity` | A rider held more accepted orders than their capacity |
 | `lost_order` | An order was created and not delivered in time. READY without a rider at the end: dispatch dropped it, or `--wait` was too short for the load |
 | `duplicate_create`, `one_order_for_two_creates` | Idempotent creation is broken |
+| `wrong_batch` | An offer names another order that its rider had not accepted |
 | `late_accept_won` | An accept 31s after the offer was seen got a 200 |
 | `wrong_status`, `wrong_rider` | At the end the server says something else than it told us during the run |
 | `missed_status`, `status_out_of_order` | A customer who follows their order did not see every status once, in order |

@@ -26,8 +26,10 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/platform/logging"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg"
 	"github.com/ROKUMATE/tomato-live/internal/platform/redis"
+	"github.com/ROKUMATE/tomato-live/internal/ratelimit"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 	"github.com/ROKUMATE/tomato-live/internal/support"
+	"github.com/ROKUMATE/tomato-live/internal/surge"
 	"github.com/ROKUMATE/tomato-live/internal/track"
 )
 
@@ -91,9 +93,15 @@ func serve(ctx context.Context) error {
 
 	locations := riders.NewStore(rdb, "", clock.System, cfg.OfflineAfter)
 	background.Go(func() { locations.RunSweeper(ctx) })
+	var meter *surge.Meter // nil never sees a surge
+	if cfg.Surge {
+		meter = surge.New(pool, locations, clock.System, 0)
+		background.Go(func() { meter.Run(ctx) })
+	}
 	dispatcher := dispatch.New(pool, locations, dispatch.Config{
 		Workers: cfg.DispatchWorkers, OfferTTL: cfg.OfferTTL,
-		Radius: cfg.DispatchRadius, MaxRadius: cfg.DispatchMaxRadius,
+		Radius: cfg.DispatchRadius, MaxRadius: cfg.DispatchMaxRadius, Batching: cfg.Batching,
+		Surge: meter, SurgeRadius: cfg.DispatchSurgeRadius,
 	})
 	background.Go(func() { dispatcher.Run(ctx) })
 	hub := track.NewHub(pool, locations, clock.System)
@@ -118,6 +126,7 @@ func serve(ctx context.Context) error {
 		}, clock.System),
 		Riders: riders.NewService(pool, locations, dispatcher.Nudge),
 		Track:  hub,
+		Surge:  meter,
 		Support: support.NewService(pool, rdb, support.Config{
 			APIKey: cfg.AnthropicAPIKey, Model: cfg.LLMModel, DailyLimit: cfg.LLMDailyLimit,
 			OfflineAfter: cfg.OfflineAfter, Live: hub.LiveMany,
@@ -127,6 +136,11 @@ func serve(ctx context.Context) error {
 			{Name: "postgres", Ping: pool.Ping},
 			{Name: "redis", Ping: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
 		},
+	}
+	if cfg.RateLimit {
+		deps.Limits = ratelimit.New(rdb, ratelimit.Config{TrustedProxy: cfg.TrustedProxy})
+	} else {
+		slog.Warn("RATE_LIMIT is off: only support questions are limited")
 	}
 	if cfg.DispatchWorkers == 0 {
 		slog.Warn("DISPATCH_WORKERS is 0: another copy of the app has to dispatch the orders")

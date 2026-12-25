@@ -28,6 +28,7 @@ type options struct {
 	followRate                         float64
 	seed                               uint64
 	near                               point
+	clusters                           bool
 }
 
 func main() {
@@ -68,6 +69,7 @@ func parse(args []string) (options, error) {
 	f.Float64Var(&o.followRate, "follow", 0.1, "share of orders whose customers follow them live")
 	f.Float64Var(&o.speed, "speed", 25, "how fast riders move, in metres per second")
 	f.Uint64Var(&o.seed, "seed", 0, "repeats the choices of an earlier run, though not its timing; 0 picks one")
+	f.BoolVar(&o.clusters, "clusters", false, "orders come in bursts from a few restaurants, for customers who live close together")
 	f.Func("near", "centre of the city as lat,lng (default 12.9716,77.5946)", func(v string) error {
 		lat, lng, _ := strings.Cut(v, ",")
 		var errs [2]error

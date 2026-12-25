@@ -173,6 +173,22 @@ func TestCheck(t *testing.T) {
 			s.accept("ben", "old", 10.2)
 		}},
 
+		{"two orders on one trip", "", nil, nil, func(s story) {
+			s.carry("anna", "o1", 10, 30)
+			s.carry("anna", "o2", 12, 40)
+			s.offers[1].batchedWith = "o1"
+		}},
+		{"batched with somebody else's order", "wrong_batch", []string{"o2", "o1"}, []string{"ben"}, func(s story) {
+			s.carry("anna", "o1", 10, 30)
+			s.carry("ben", "o2", 12, 40)
+			s.offers[1].batchedWith = "o1"
+		}},
+		{"batched with an order that the rider accepts later", "wrong_batch", []string{"o1", "o2"}, []string{"anna"}, func(s story) {
+			s.carry("anna", "o1", 10, 30)
+			s.carry("anna", "o2", 12, 40)
+			s.offers[0].batchedWith = "o2"
+		}},
+
 		// What a customer sees who follows an order. The events come at 9, 10, 11...
 		{"every status, and the rider moves", "", nil, nil, func(s story) {
 			s.carry("anna", "o1", 12, 16)

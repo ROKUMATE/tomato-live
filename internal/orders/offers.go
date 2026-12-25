@@ -45,7 +45,15 @@ func LogOffer(ctx context.Context, log *slog.Logger, order dbgen.Order, offer db
 	if order.ReadyAt != nil {
 		wait = at.Sub(*order.ReadyAt)
 	}
-	log.InfoContext(ctx, "offer "+outcome,
+	attrs := []any{
 		"order_id", order.ID, "rider_id", offer.RiderID, "offer_id", offer.ID,
-		"distance_m", int(math.Round(offer.DistanceM)), "wait_ms", wait.Milliseconds())
+		"distance_m", int(math.Round(offer.DistanceM)), "wait_ms", wait.Milliseconds(),
+	}
+	if offer.BatchedWith != nil {
+		attrs = append(attrs, "batched_with", *offer.BatchedWith)
+	}
+	if offer.Surge && offer.SurgeRatio != nil {
+		attrs = append(attrs, "surge_ratio", *offer.SurgeRatio)
+	}
+	log.InfoContext(ctx, "offer "+outcome, attrs...)
 }

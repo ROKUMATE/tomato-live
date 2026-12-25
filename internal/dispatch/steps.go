@@ -84,7 +84,8 @@ func (d *Dispatcher) offer(ctx context.Context, id uuid.UUID, to candidate) (ful
 			return errFull
 		}
 		offer, err := q.CreateOffer(ctx, dbgen.CreateOfferParams{
-			OrderID: id, RiderID: to.ID, DistanceM: to.Distance, TtlSeconds: d.cfg.OfferTTL.Seconds(),
+			OrderID: id, RiderID: to.ID, DistanceM: to.Distance, BatchedWith: to.batchedWith,
+			SurgeRatio: to.surgeRatio, Surge: to.surge, TtlSeconds: d.cfg.OfferTTL.Seconds(),
 		})
 		if err != nil {
 			return err

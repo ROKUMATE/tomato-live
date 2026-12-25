@@ -28,8 +28,10 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/payments"
 	"github.com/ROKUMATE/tomato-live/internal/platform/clock"
 	"github.com/ROKUMATE/tomato-live/internal/platform/redis"
+	"github.com/ROKUMATE/tomato-live/internal/ratelimit"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 	"github.com/ROKUMATE/tomato-live/internal/support"
+	"github.com/ROKUMATE/tomato-live/internal/surge"
 	"github.com/ROKUMATE/tomato-live/internal/testkit"
 	"github.com/ROKUMATE/tomato-live/internal/track"
 )
@@ -43,6 +45,7 @@ const webhookSecret = "whsec_test"
 // api is the real router on a real database. server is the same router behind a
 // real port, which the mock payment provider calls.
 type api struct {
+	meter  *surge.Meter
 	router *chi.Mux
 	server *httptest.Server
 	pool   *pgxpool.Pool
@@ -62,6 +65,8 @@ type options struct {
 	offerTTL     time.Duration              // 30s when 0
 	redisVia     func(server string) string // returns the address to use instead
 	support      support.Config             // templates only when empty
+	limits       *ratelimit.Config          // no limits when nil
+	surgeOff     bool
 }
 
 func newAPI(t *testing.T) *api {
@@ -83,11 +88,16 @@ func newAPIWith(t *testing.T, o options) *api {
 	tokens := auth.NewTokens(secret, clock.System)
 	accounts := auth.NewService(pool, tokens)
 	store := riders.NewStore(rdb, testkit.RedisPrefix(), clock.System, time.Minute)
+	var meter *surge.Meter // measures when the test says so
+	if !o.surgeOff {
+		meter = surge.New(pool, store, clock.System, 0)
+	}
 	dispatcher := dispatch.New(pool, store, dispatch.Config{
-		Workers: 8, OfferTTL: cmp.Or(o.offerTTL, 30*time.Second), Radius: 5000, MaxRadius: 8000,
+		Workers: 8, OfferTTL: cmp.Or(o.offerTTL, 30*time.Second), Radius: 5000, MaxRadius: 8000, Batching: true,
+		Surge: meter, SurgeRadius: 12_000,
 	})
 	hub := track.NewHub(pool, store, clock.System)
-	a := &api{pool: pool, rdb: rdb, store: store, hub: hub, dispatcher: dispatcher, auth: accounts, tokens: tokens}
+	a := &api{pool: pool, rdb: rdb, store: store, hub: hub, meter: meter, dispatcher: dispatcher, auth: accounts, tokens: tokens}
 	a.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.router.ServeHTTP(w, r)
 	}))
@@ -96,6 +106,7 @@ func newAPIWith(t *testing.T, o options) *api {
 	o.support.KeyPrefix, o.support.OfflineAfter, o.support.Live = testkit.RedisPrefix(), time.Minute, hub.LiveMany
 	deps := httpapi.Deps{
 		Version: "abc123",
+		Surge:   meter,
 		Auth:    accounts,
 		Orders: orders.NewService(pool, orders.Config{
 			EvalMode: !o.evalOff, Nudge: dispatcher.Nudge, Changed: store.OrderChanged, Live: hub.Live,
@@ -117,6 +128,10 @@ func newAPIWith(t *testing.T, o options) *api {
 	}
 	if !o.evalOff {
 		deps.Eval = evalhooks.NewService(pool, tokens, store)
+	}
+	if o.limits != nil {
+		o.limits.KeyPrefix = testkit.RedisPrefix()
+		deps.Limits = ratelimit.New(rdb, *o.limits)
 	}
 	a.router = httpapi.NewRouter(deps)
 	return a

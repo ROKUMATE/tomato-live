@@ -56,6 +56,20 @@ type Config struct {
 	// within DispatchMaxRadius when nobody there is free.
 	DispatchRadius    float64
 	DispatchMaxRadius float64
+	// Surge measures where riders are scarce. There, riders are looked for within
+	// DispatchSurgeRadius metres when nobody closer is free.
+	Surge               bool
+	DispatchSurgeRadius float64
+
+	// Batching lets one rider fetch two orders of a restaurant whose customers are
+	// close to each other.
+	Batching bool
+	// RateLimit holds back callers who send too much.
+	RateLimit bool
+	// TrustedProxy says that every request comes through a proxy of ours, which adds
+	// the client's address to X-Forwarded-For. Without such a proxy clients could
+	// write there what they like.
+	TrustedProxy bool
 
 	// AnthropicAPIKey lets a language model word the support answers. Without it they
 	// come from templates.
@@ -89,12 +103,22 @@ func Load(getenv func(string) string) (Config, error) {
 		DispatchRadius:    float64(r.integer("DISPATCH_RADIUS_M", 5000, 1, maxRadius)),
 		DispatchMaxRadius: float64(r.integer("DISPATCH_MAX_RADIUS_M", 8000, 1, maxRadius)),
 
+		Batching:     r.boolean("BATCHING", true),
+		Surge:        r.boolean("SURGE", true),
+		RateLimit:    r.boolean("RATE_LIMIT", true),
+		TrustedProxy: r.boolean("TRUSTED_PROXY", false),
+
 		AnthropicAPIKey: r.get("ANTHROPIC_API_KEY"),
 		LLMModel:        r.optional("LLM_MODEL", "claude-haiku-5-5"),
 		LLMDailyLimit:   r.integer("LLM_DAILY_LIMIT", 500, 0, 1_000_000),
 	}
+	// A larger DISPATCH_MAX_RADIUS_M alone is no mistake, so the default follows it.
+	c.DispatchSurgeRadius = float64(r.integer("DISPATCH_SURGE_RADIUS_M", max(12_000, int(c.DispatchMaxRadius)), 1, maxRadius))
 	if c.DispatchMaxRadius < c.DispatchRadius {
 		r.problem("DISPATCH_MAX_RADIUS_M must not be smaller than DISPATCH_RADIUS_M")
+	}
+	if c.Surge && c.DispatchSurgeRadius < c.DispatchMaxRadius {
+		r.problem("DISPATCH_SURGE_RADIUS_M must not be smaller than DISPATCH_MAX_RADIUS_M")
 	}
 	c.AdminEmail, c.AdminPassword = r.admin()
 	return c, r.err()

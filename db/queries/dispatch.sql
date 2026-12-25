@@ -79,9 +79,23 @@ WHERE o.id = @order_id
 -- name: ReserveSlot :execrows
 UPDATE riders SET load = load + 1 WHERE id = @id AND load < capacity;
 
+-- ListMates returns the orders of the same restaurant that a rider with room has
+-- accepted and not picked up yet, with both dropoffs.
+-- name: ListMates :many
+SELECT mate.id, r.id AS rider_id, mate.drop_lat, mate.drop_lng, o.drop_lat AS own_drop_lat, o.drop_lng AS own_drop_lng
+FROM orders o
+JOIN orders mate ON mate.restaurant_id = o.restaurant_id AND mate.status = 'READY' AND mate.rider_id IS NOT NULL
+JOIN riders r ON r.id = mate.rider_id AND r.load < r.capacity
+WHERE o.id = @order_id;
+
+-- CreateOffer looks at the other order of a pair once more, without locking it: the
+-- rider may have picked it up since the search.
 -- name: CreateOffer :one
-INSERT INTO offers (order_id, rider_id, distance_m, expires_at)
-VALUES (@order_id, @rider_id, @distance_m, clock_timestamp() + make_interval(secs => @ttl_seconds::float8))
+INSERT INTO offers (order_id, rider_id, distance_m, surge_ratio, surge, batched_with, expires_at)
+VALUES (@order_id, @rider_id, @distance_m, @surge_ratio, @surge,
+        (SELECT mate.id FROM orders mate
+         WHERE mate.id = sqlc.narg('batched_with')::uuid AND mate.rider_id = @rider_id AND mate.status = 'READY'),
+        clock_timestamp() + make_interval(secs => @ttl_seconds::float8))
 RETURNING *;
 
 -- AddNoRiderEvent returns 0 when the order already has this event since its last
@@ -95,7 +109,8 @@ WHERE NOT EXISTS (
       AND e.at > COALESCE((SELECT max(f.created_at) FROM offers f WHERE f.order_id = @order_id), '-infinity'));
 
 -- name: ListRiderOffers :many
-SELECT f.id, f.order_id, f.expires_at, f.distance_m, o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
+SELECT f.id, f.order_id, f.expires_at, f.distance_m, f.batched_with, f.surge, f.surge_ratio,
+       o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
 FROM offers f
 JOIN orders o ON o.id = f.order_id
 WHERE f.rider_id = @rider_id AND f.status = 'PENDING' AND f.expires_at > clock_timestamp()
@@ -112,4 +127,5 @@ WHERE id = @id AND rider_id = @rider_id AND status = 'PENDING' AND expires_at > 
 RETURNING *;
 
 -- name: AssignRider :execrows
-UPDATE orders SET rider_id = @rider_id WHERE id = @id AND status = 'READY' AND rider_id IS NULL;
+UPDATE orders SET rider_id = @rider_id, batched_with = @batched_with
+WHERE id = @id AND status = 'READY' AND rider_id IS NULL;

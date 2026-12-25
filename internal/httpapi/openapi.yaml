@@ -9,6 +9,13 @@ info:
 
     Every error, including 404, 405 and 500, has the same shape: see the `Error` schema.
     Quote its `request_id` when reporting a problem.
+
+    **Limits per minute.** For each account: 600 new orders, 600 pings, 30,000 `GET` requests, 20 support
+    questions, and 3,000 other requests. For each IP address: 60 logins and registrations together, and
+    120 calls to `/api/eval/actors`. The payment webhook has none. You can use a whole minute's worth at
+    once, and it comes back evenly. Every limited route answers with `RateLimit-Limit`,
+    `RateLimit-Remaining` and `RateLimit-Reset` (seconds until all of it is back). Over the limit you get
+    a 429 with `Retry-After`.
 servers:
   - url: /
 tags:
@@ -76,6 +83,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/auth/login:
@@ -101,6 +109,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/orders:
@@ -162,6 +171,7 @@ paths:
           content:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
     get:
       tags: [orders]
@@ -187,6 +197,7 @@ paths:
                   next_cursor: {$ref: '#/components/schemas/NextCursor'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/orders/{id}:
@@ -212,6 +223,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/OrderNotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/orders/{id}/track:
@@ -234,6 +246,8 @@ paths:
         misses one is right again with the next. The stream ends after `DELIVERED` or `CANCELLED`.
         `EventSource` then connects again, so close it when you see one of those.
 
+        An account can have 1,000 streams open at once. One more is a 429 `TOO_MANY_STREAMS`.
+
         A comment comes every 15 seconds, to keep proxies from closing a quiet connection.
 
         ```
@@ -254,6 +268,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/OrderNotFound'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
         '503':
           description: '`SHUTTING_DOWN`: the server is restarting, connect again in a few seconds'
@@ -310,6 +325,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/riders/{id}/location:
@@ -349,6 +365,7 @@ paths:
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/LocationsDown'}
 
@@ -377,6 +394,7 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/riders/{id}/offers/{offerId}/accept:
@@ -398,6 +416,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/OfferNotFound'}
         '409': {$ref: '#/components/responses/OfferClosed'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/riders/{id}/offers/{offerId}/decline:
@@ -419,6 +438,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/OfferNotFound'}
         '409': {$ref: '#/components/responses/OfferClosed'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/restaurants:
@@ -445,6 +465,7 @@ paths:
                   next_cursor: {$ref: '#/components/schemas/NextCursor'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/payments/webhook:
@@ -539,6 +560,7 @@ paths:
         '403': {$ref: '#/components/responses/Forbidden'}
         '404': {$ref: '#/components/responses/OrderNotFound'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/support/ask:
@@ -596,15 +618,7 @@ paths:
             application/json:
               schema: {$ref: '#/components/schemas/Error'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
-        '429':
-          description: '`RATE_LIMITED`: more than 20 questions within a minute'
-          headers:
-            Retry-After:
-              description: Seconds until you may ask again
-              schema: {type: integer}
-          content:
-            application/json:
-              schema: {$ref: '#/components/schemas/Error'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/ops/delays:
@@ -647,6 +661,50 @@ paths:
         '400': {$ref: '#/components/responses/BadRequest'}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /api/ops/surge:
+    get:
+      tags: [riders]
+      operationId: getSurge
+      summary: Where riders are scarce
+      description: |
+        Admins only. Measured every 2 seconds. The map is cut into cells of about 1 km, and each one is
+        counted together with the 8 around it. A cell surges with at least 5 waiting orders and more than
+        1.5 of them per free slot. There, riders up to 12 km away are asked when nobody closer is free, and
+        one rider may get two orders whose customers are up to 3 km apart.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: Every cell with an order or a rider, the highest ratio first
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [enabled, measured_at, cells]
+                properties:
+                  enabled: {type: boolean, description: False when the server runs with `SURGE=false`}
+                  measured_at:
+                    type: string
+                    format: date-time
+                    nullable: true
+                    description: Null when there is no measurement of the last 10 seconds
+                  cells:
+                    type: array
+                    items:
+                      type: object
+                      required: [lat, lng, demand, supply, ratio, surging]
+                      properties:
+                        lat: {type: number, description: The centre of the cell}
+                        lng: {type: number}
+                        demand: {type: integer, description: Orders that have been READY for less than 10 minutes and have no rider}
+                        supply: {type: integer, description: Orders that the riders who are online could still take}
+                        ratio: {type: number, description: '`demand / supply`, or `demand` when there is no supply'}
+                        surging: {type: boolean}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
   /api/eval/actors:
@@ -702,6 +760,7 @@ paths:
                     items: {$ref: '#/components/schemas/Actor'}
         '400': {$ref: '#/components/responses/BadRequest'}
         '413': {$ref: '#/components/responses/BodyTooLarge'}
+        '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
         '503': {$ref: '#/components/responses/LocationsDown'}
 
@@ -842,6 +901,32 @@ components:
       content:
         application/json:
           schema: {$ref: '#/components/schemas/Error'}
+    RateLimited:
+      description: |
+        `RATE_LIMITED`: too many requests. Try again after `Retry-After` seconds.
+        On the live stream also `TOO_MANY_STREAMS`
+      headers:
+        Retry-After:
+          description: Seconds until you may try again
+          schema: {type: integer, minimum: 1}
+        RateLimit-Limit:
+          description: Requests per minute, which is also how many you can send at once
+          schema: {type: integer}
+        RateLimit-Remaining:
+          description: Requests you can still send right now
+          schema: {type: integer}
+        RateLimit-Reset:
+          description: Seconds until you have all of them again
+          schema: {type: integer}
+      content:
+        application/json:
+          schema: {$ref: '#/components/schemas/Error'}
+          example:
+            error:
+              code: RATE_LIMITED
+              message: More than 600 requests per minute. Please slow down
+              details: {}
+              request_id: 7b0c7a54-4c5c-4a0e-9a55-0d6f3c1c2f11
     LocationsDown:
       description: '`LOCATION_STORE_UNAVAILABLE`: rider locations are not available right now'
       content:
@@ -952,7 +1037,7 @@ components:
 
     Order:
       type: object
-      required: [id, status, total, payment_status, customer_id, restaurant_id, rider_id, items, pickup, dropoff,
+      required: [id, status, total, payment_status, customer_id, restaurant_id, rider_id, batched_with, items, pickup, dropoff,
                  placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at]
       properties:
         id: {type: string, format: uuid}
@@ -962,6 +1047,13 @@ components:
         customer_id: {type: string, format: uuid}
         restaurant_id: {type: string, format: uuid}
         rider_id: {type: string, format: uuid, nullable: true}
+        batched_with:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            The rider had accepted this other order of the same restaurant before, and delivers both on
+            one trip: one stop at the restaurant, then the other customer, then this one
         items:
           type: array
           items:
@@ -1088,7 +1180,7 @@ components:
 
     Offer:
       type: object
-      required: [offer_id, order_id, expires_at, distance_m, pickup, dropoff]
+      required: [offer_id, order_id, expires_at, distance_m, pickup, dropoff, batched_with, surge, surge_ratio]
       properties:
         offer_id: {type: string, format: uuid}
         order_id: {type: string, format: uuid}
@@ -1096,6 +1188,18 @@ components:
         distance_m: {type: integer, description: Metres from the rider to the restaurant when the offer was made}
         pickup: {$ref: '#/components/schemas/Point'}
         dropoff: {$ref: '#/components/schemas/Point'}
+        batched_with:
+          type: string
+          format: uuid
+          nullable: true
+          description: |
+            An order that you have accepted and not picked up yet, from the same restaurant and for a
+            customer close to this one
+        surge: {type: boolean, description: Riders were scarce around the restaurant when the offer was made}
+        surge_ratio:
+          type: number
+          nullable: true
+          description: Waiting orders per free slot at that moment. Null when it was not measured
 
     WebhookResult:
       type: object

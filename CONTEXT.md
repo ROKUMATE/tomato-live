@@ -4,7 +4,7 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA) and 6 (support, delay reasons) are merged. Step 7 (deployment) is on branch `step-7-deploy`. Every mandatory requirement of the brief is there. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
+Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons) and 7 (deployment) are merged. Step 8 (rate limits, batching, surge) is on branch `step-8-bonus`. Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
 
 Working:
 - Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
@@ -14,12 +14,16 @@ Working:
 - **Dispatch** (`internal/dispatch`): the worker of ARCHITECTURE section 7. `steps.go` holds one function per transaction, `search.go` the choice of riders, `dispatch.go` the loop.
 - **Live tracking** (`internal/track`, section 8): `hub.go` owns the one Redis subscription connection, `feed.go` is one followed order, `client.go` the queue of one stream, `view.go` what a follower sees, `handler.go` the SSE route. `track/eta` is the ETA, arithmetic only. `riders/live.go` is what the location store does for it.
 - **Support** (`internal/support`, section 10): `delay.go` has the delay rules and `check.go` the checker, both pure. `facts.go` reads orders for both routes, `llm.go` is the model with its tools, `template.go` all words that we write ourselves, `limit.go` the limits, `ops.go` the delay report.
+- **Rate limits** (`internal/ratelimit`, section 11): a bucket in Lua, `clientip.go` for the address behind Caddy, and the count of open streams. `limitOf` in `httpapi/router.go` puts routes into groups, and `TestEveryRouteHasItsLimit` fails for a route that nobody thought of.
+- **Batching** (section 11): `preferPairs` in `dispatch/search.go`. The ETA of a pair is `track/route.go`, which orders a rider's stops anew for every ping.
+- **Surge** (`internal/surge`, section 11): `surge.go` counts every 2s, `grid.go` is the map of cells. Dispatch asks it with `At`.
+- **Demos** (`cmd/demo`, `scripts/demo-*.sh`): one per bonus feature, over HTTP only, with accounts of their own at a random place.
 - **Eval actors** (`internal/evalhooks`), only with `EVAL_MODE=true`. Riders are placed within 1 km of `near`.
-- **Race suite** in `test/race` (G1), two copies of the app on one database. `make race` runs it 20 times.
-- **Simulator** in `cmd/sim` (G2), over HTTP only. `history.go` is its record, `check.go` the rules, both free of I/O. The linter forbids it and `test/contract` to import `internal/`.
+- **Race suite** in `test/race` (G1), two copies of the app on one database. `make race` runs it 20 times with the bonus features on, `make race FLAGS=off` without them. CI does both.
+- **Simulator** in `cmd/sim` (G2), over HTTP only. `history.go` is its record, `check.go` the rules, both free of I/O. It names every 5xx with its request id. The linter forbids it, `cmd/demo` and `test/contract` to import `internal/`.
 - **Stream tests** in `internal/httpapi/track_test.go` run through the real `httpapi.Serve` with its timeouts. The load test and the goroutine count are not parallel, on purpose. Hub tests with a movable clock are in `internal/track`.
 - **Deployment** (`docker-compose.prod.yml`, `deploy/`, `scripts/`; ARCHITECTURE section 2). `deploy/on-server.sh` is the part that runs on the server, and every release brings its own copy. `scripts/verify-live.sh` checks a deployment from outside; its own checks are `test/contract/live_test.go` (build tag `live`). `test/deploy/run.sh` tries all of it against a container that stands in for the server.
-- CI: lint, shellcheck, sqlc check, tests with `-race`, the race suite 3 times, build, `make dev`, a short simulation, `make contract`, and the production stack with `make contract` through Caddy.
+- CI: lint, shellcheck, sqlc check, tests with `-race`, the race suite 3 times with the flags on and off, build, `make dev`, a short simulation, `make contract`, the demos, and the production stack with `make contract` through Caddy.
 
 ## Only a real server can prove
 
@@ -33,6 +37,16 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **The language model.** No test has used a real key.
 
 ## Decisions
+
+- **Reads have a limit of their own**, 30,000 per minute (the user's choice). Polling offers every second and following orders must not use up the 3,000 for everything else.
+- **The flags are on in the code too**, not only in `.env.example`, so an old `.env` on a server doesn't silently lack a feature.
+- **`batched_with` has no foreign key**, on purpose: with one, offering the second order while the first is delivered is a deadlock. Seen in `TestBatchWhileTheFirstOrderEnds`.
+- **Batching prefers within a rank only.** A rider of another test run, or one who refused the order, is not asked first because of it.
+- **A batch stays one stop between its pickups** until the rider pings from over 200 m away. A position from before the pickup doesn't count, nor does a seeded one. `TestETAOfAPair`.
+- **An open offer counts as demand and as supply** (the user's choice). So the offers of a surge don't change its ratio.
+- **Offers store `surge` next to `surge_ratio`**, because the ratio can't tell: 2 orders and no rider are 2.0 and no surge.
+- **`GET offers` also returns `surge` and `surge_ratio`.** The simulator, the demos and the contract tests see HTTP only.
+- **The demos are in Go.** JSON in bash without `jq` is fragile, and `verify-live.sh` needs Go already.
 
 - **`deploy.sh SERVER HOSTNAME` takes arguments, not variables.** Bash sets `$HOSTNAME` itself, so a forgotten one would deploy under the name of the laptop.
 - **A bad certificate doesn't roll back.** The app is healthy then, and going back would not help. `deploy.sh` exits with 2.
@@ -115,16 +129,36 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **The filled-in words are English**, so the model's Hindi and Hinglish answers mix both languages: "Aapka order: accepted and being prepared."
 - **Anybody can use up the daily limit** of the model. Then everybody gets templates until midnight UTC.
 - **The delay report looks at every candidate of 24 hours for every page**, 5,000 at most.
-- Streams aren't limited per user, and an open one doesn't end when its token expires. Rate limits come with section 11.
+- **Two orders whose offers are open at the same moment are not marked as a pair**, even if one rider gets both. Only an accepted order makes one. So of a burst, the first orders go out alone.
+- **The limit of 1,000 streams counts in one process.** With two copies of the app it is 1,000 in each. An open stream doesn't end when its token expires.
+- **Without Caddy, all clients behind Docker's IPv6 proxy may share one address**, and so the limits for login and eval actors. The production stack doesn't have this.
+- **A leftover order counts as demand for its first 10 minutes.** Five of them at one place without riders are a surge there. That only makes the search go further.
+- **Surge measures the restaurants' surroundings within about 1.5 km**, while the search goes up to 5 km. So it can see a surge where riders 3 km away are free. They are still asked first, because the wider circle comes last.
 - The race test that restarts Redis needs Docker. It is skipped when `TEST_REDIS_URL` is set.
 - Orders accepted before step 5 have no `promised_at`.
 - **`REFUND_DUE` is only a mark.** Nobody pays the money back, and support doesn't say that anybody will.
 - **A deployment takes the site away for about a second** (measured on the stand-in), because Caddy is replaced too. While only the app is replaced, requests wait up to 5s. Open streams are cut and browsers connect again.
 - **There are no backups** of the server's database.
 - Menus can't be changed after registration.
-- Tokens can't be revoked. No rate limits except for support (section 11).
+- Tokens can't be revoked.
+
+## Do the bonus features help?
+
+**Not in the simulator.** One pair of runs side by side, each on a fresh stack: `--riders 60 --orders 300 --clusters --seed 42`, flags on and off. No violations and no 5xx in either.
+
+| From READY to | on, p50 | off, p50 | on, p95 | off, p95 |
+|---|---|---|---|---|
+| accept | 30.8s | 8.2s | 136.1s | 124.8s |
+| delivered | 156.5s | 142.1s | 316.7s | 306.6s |
+
+With the flags on, 42 orders were batched and 214 of 364 offers were made in a surge. One pair can't tell a small loss from chance: the seed repeats the orders and the riders, but the server places the restaurants at random. Why no gain is no surprise:
+- All 60 riders start within 1 km, so a wider radius finds nobody new. Surge is for riders who are far away, as in `scripts/demo-surge.sh`.
+- With 120 slots for 300 orders, nearly every order waits for a slot, and batching makes none.
+- Simulated riders ride to the nearest stop, whatever the server planned.
+
+Three pairs were planned. The first try ran six stacks at once, overloaded Docker and was thrown away. The second was stopped after one pair, because the laptop got hot. For better numbers, run more pairs on a server, one at a time.
 
 ## What's next
 
 1. **Deployment day**: `docs/DEPLOY.md`. The GitHub repository is still private, and the brief wants it public.
-2. The bonus features (section 11: rate limits, batching, surge) and the optional frontend.
+2. The optional frontend.

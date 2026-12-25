@@ -23,6 +23,12 @@ const (
 	startRadius   = 1000.0 // the same for the riders
 	repeatRate    = 0.05   // creates, webhooks and accepts sent twice at once
 	progressEvery = 10 * time.Second
+
+	// With --clusters.
+	burstSize     = 6
+	burstLasts    = 2 * time.Second
+	burstKitchens = 3
+	burstRadius   = 400.0 // metres around the place that the burst is for
 )
 
 type point struct {
@@ -101,7 +107,7 @@ func (s *sim) simulate() error {
 	began := time.Now()
 	for i := range s.orders {
 		dice := s.dice(uint64(i))
-		due := time.Duration((float64(i) + dice.Float64()) * float64(s.duration) / float64(s.orders))
+		due := s.due(i, dice)
 		arriving.Go(func() {
 			time.Sleep(time.Until(began.Add(due)))
 			s.place(i+1, dice)
@@ -115,6 +121,26 @@ func (s *sim) simulate() error {
 	s.askForOrders()
 	s.waitForFollowers()
 	return nil
+}
+
+// due returns when an order is placed, counted from the first one. i starts at 0.
+func (s *sim) due(i int, dice *rand.Rand) time.Duration {
+	each := float64(s.duration) / float64(s.orders)
+	if s.clusters {
+		return time.Duration(float64(i-i%burstSize)*each + dice.Float64()*float64(burstLasts))
+	}
+	return time.Duration((float64(i) + dice.Float64()) * each)
+}
+
+// trip picks the restaurant and the customer's place. i starts at 0. All orders of a
+// burst throw the same dice for what they have in common.
+func (s *sim) trip(i int, dice *rand.Rand) (kitchen account, dropoff point) {
+	if s.clusters {
+		common := s.dice(2<<32 + uint64(i/burstSize)) //nolint:gosec // i is not negative
+		kitchen = s.restaurants[common.IntN(min(burstKitchens, len(s.restaurants)))]
+		return kitchen, s.near.randomWithin(dropRadius-burstRadius, common).randomWithin(burstRadius, dice)
+	}
+	return s.restaurants[dice.IntN(len(s.restaurants))], s.near.randomWithin(dropRadius, dice)
 }
 
 // waitForFollowers lets the streams of delivered orders end by themselves.
@@ -195,14 +221,14 @@ func (s *sim) expect(r request, order, rider string, answers []answer, want ...i
 // place takes one order from the customer to READY.
 func (s *sim) place(number int, dice *rand.Rand) {
 	customer := s.customers[number%len(s.customers)]
-	kitchen := s.restaurants[dice.IntN(len(s.restaurants))]
+	kitchen, dropoff := s.trip(number-1, dice)
 	create := request{
 		endpoint: epCreate, token: customer.Token,
 		header: map[string]string{"Idempotency-Key": fmt.Sprintf("sim-%s-%d", s.run, number)},
 		body: map[string]any{
 			"restaurant_id": kitchen.ID,
 			"items":         []map[string]any{{"name": "Masala Dosa", "quantity": 1 + dice.IntN(3), "price": 120.5}},
-			"dropoff":       s.near.randomWithin(dropRadius, dice),
+			"dropoff":       dropoff,
 		},
 	}
 	answers := s.api.both(create, s.twice(dice, &s.repeats.creates))

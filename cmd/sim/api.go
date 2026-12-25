@@ -2,10 +2,12 @@ package main
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
 	"io"
+	"log"
 	"net/http"
 	"strings"
 	"sync"
@@ -40,6 +42,34 @@ type api struct {
 	mu    sync.Mutex
 	took  map[string][]time.Duration // by endpoint, answered calls only
 	codes map[int]int                // calls by status, or noAnswer
+	fails []failure
+}
+
+// failure is one answer in the 500s, with what it takes to find it in the
+// server's log.
+type failure struct {
+	at        time.Time
+	request   string
+	status    int
+	code      string // from the error envelope; "" when a proxy answered
+	requestID string
+}
+
+func (f failure) String() string {
+	dash := func(s string) string { return cmp.Or(s, "-") }
+	return fmt.Sprintf("%s  %d %s  %s  request id %s",
+		f.at.UTC().Format("2006-01-02T15:04:05.000Z"), f.status, dash(f.code), f.request, dash(f.requestID))
+}
+
+// failed notes an answer in the 500s and prints it at once.
+func (a *api) failed(r request, status int, body []byte, header http.Header) {
+	var envelope struct{ Error struct{ Code string } }
+	_ = json.Unmarshal(body, &envelope) // a proxy sends something else
+	f := failure{time.Now(), r.String(), status, envelope.Error.Code, header.Get("X-Request-ID")}
+	log.Printf("server error: %s", f)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.fails = append(a.fails, f)
 }
 
 func newAPI(base string, parallel int) *api {
@@ -146,6 +176,9 @@ func (a *api) once(r request) (status int, body []byte, err error) {
 		body, err = io.ReadAll(res.Body)
 		_ = res.Body.Close()
 	}
+	if status >= 500 { // also when the rest of the answer was lost
+		a.failed(r, status, body, res.Header)
+	}
 	if err != nil {
 		status, body = noAnswer, nil
 	}
@@ -156,16 +189,4 @@ func (a *api) once(r request) (status int, body []byte, err error) {
 		a.took[r.endpoint] = append(a.took[r.endpoint], time.Since(start))
 	}
 	return status, body, err
-}
-
-// serverErrors returns how many answers were in the 500s.
-func (a *api) serverErrors() (n int) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	for status, count := range a.codes {
-		if status >= 500 {
-			n += count
-		}
-	}
-	return n
 }

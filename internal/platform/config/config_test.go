@@ -49,6 +49,24 @@ func TestLoadDispatchSettings(t *testing.T) {
 	}
 }
 
+func TestLoadBonusFeatures(t *testing.T) {
+	c, err := Load(env(nil))
+	if err != nil || !c.RateLimit || !c.Batching || !c.Surge || c.DispatchSurgeRadius != 12_000 || c.TrustedProxy {
+		t.Errorf("unexpected defaults: %+v, %v", c, err)
+	}
+	c, err = Load(env(map[string]string{"RATE_LIMIT": "false", "BATCHING": "false", "SURGE": "false", "TRUSTED_PROXY": "true"}))
+	if err != nil || c.RateLimit || c.Batching || c.Surge || !c.TrustedProxy {
+		t.Errorf("not turned around: %+v, %v", c, err)
+	}
+}
+
+func TestSurgeRadiusFollowsTheMaximum(t *testing.T) {
+	c, err := Load(env(map[string]string{"DISPATCH_MAX_RADIUS_M": "15000"}))
+	if err != nil || c.DispatchSurgeRadius != 15_000 {
+		t.Errorf("got %v, %v", c.DispatchSurgeRadius, err)
+	}
+}
+
 func TestLoadSupportSettings(t *testing.T) {
 	c, err := Load(env(nil))
 	if err != nil || c.AnthropicAPIKey != "" || c.LLMModel != "claude-haiku-5-5" || c.LLMDailyLimit != 500 {
@@ -85,9 +103,12 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		{"pool size", map[string]string{"DB_MAX_CONNS": "0"}, "DB_MAX_CONNS must be"},
 		{"eval mode", map[string]string{"EVAL_MODE": "maybe"}, "EVAL_MODE must be"},
 		{"mock payments", map[string]string{"MOCK_PAYMENTS": "maybe"}, "MOCK_PAYMENTS must be"},
+		{"rate limit", map[string]string{"RATE_LIMIT": "maybe"}, "RATE_LIMIT must be"},
+		{"trusted proxy", map[string]string{"TRUSTED_PROXY": "maybe"}, "TRUSTED_PROXY must be"},
 		{"negative workers", map[string]string{"DISPATCH_WORKERS": "-1"}, "DISPATCH_WORKERS must be"},
 		{"no radius", map[string]string{"DISPATCH_RADIUS_M": "0"}, "DISPATCH_RADIUS_M must be"},
 		{"radius that shrinks", map[string]string{"DISPATCH_RADIUS_M": "9000"}, "DISPATCH_MAX_RADIUS_M must not be smaller"},
+		{"surge radius that shrinks", map[string]string{"DISPATCH_SURGE_RADIUS_M": "7000"}, "DISPATCH_SURGE_RADIUS_M must not be smaller"},
 		{"daily limit", map[string]string{"LLM_DAILY_LIMIT": "-1"}, "LLM_DAILY_LIMIT must be"},
 		{"offer ttl", map[string]string{"OFFER_TTL": "0s"}, "OFFER_TTL must be"},
 		{"offline after", map[string]string{"OFFLINE_AFTER": "60"}, "OFFLINE_AFTER must be"},

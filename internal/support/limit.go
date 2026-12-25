@@ -33,17 +33,27 @@ type limits struct {
 	daily  int // requests to the model per UTC day
 }
 
-// question counts one question of a user. wait is 0 when they may ask it, and
-// otherwise how long until they may. No 60 seconds hold more than 20 questions.
-func (l limits) question(ctx context.Context, user uuid.UUID) (wait time.Duration, err error) {
+// asked is where a user stands after a question. wait is 0 when they may ask it, and
+// otherwise how long until they may. all is how long until they have all 20 again.
+type asked struct {
+	wait time.Duration
+	left int
+	all  time.Duration
+}
+
+// question counts one question of a user. No 60 seconds hold more than 20 of them.
+func (l limits) question(ctx context.Context, user uuid.UUID) (asked, error) {
 	ctx, cancel := context.WithTimeout(ctx, redisTimeout)
 	defer cancel()
-	ms, err := limitScript.Run(ctx, l.rdb, []string{l.prefix + "support:questions:" + user.String()},
-		time.Minute.Milliseconds(), questionsPerMinute, uuid.NewString()).Int64()
-	if err != nil {
-		return 0, fmt.Errorf("count questions: %w", err)
+	n, err := limitScript.Run(ctx, l.rdb, []string{l.prefix + "support:questions:" + user.String()},
+		time.Minute.Milliseconds(), questionsPerMinute, uuid.NewString()).Int64Slice()
+	if err == nil && len(n) != 3 {
+		err = fmt.Errorf("the script returned %v", n)
 	}
-	return time.Duration(ms) * time.Millisecond, nil
+	if err != nil {
+		return asked{}, fmt.Errorf("count questions: %w", err)
+	}
+	return asked{time.Duration(n[0]) * time.Millisecond, int(n[1]), time.Duration(n[2]) * time.Millisecond}, nil
 }
 
 // model counts one request to the model, before it is sent. ok is false when the

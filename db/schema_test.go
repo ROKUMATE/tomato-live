@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -229,5 +230,58 @@ func mustExec(t *testing.T, tx pgx.Tx, sql string, args ...any) {
 	t.Helper()
 	if _, err := tx.Exec(t.Context(), sql, args...); err != nil {
 		t.Fatalf("%v\n%s", err, sql)
+	}
+}
+
+// A deployment migrates while the app of the release before runs. Its transactions lock
+// the order and then the offer.
+func TestBatchingMigratesNextToARunningApp(t *testing.T) {
+	t.Parallel()
+	pool := testkit.Postgres(t)
+	order := newOrder(t, pool)
+	m, err := pg.Migrator(pool.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = m.Close() }()
+	if _, err := m.DownTo(t.Context(), 4); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := pool.Begin(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback(context.Background()) }()
+	if _, err := tx.Exec(t.Context(), `SELECT 1 FROM orders WHERE id = $1 FOR UPDATE`, order); err != nil {
+		t.Fatal(err)
+	}
+	migrated := make(chan error, 1)
+	go func() {
+		_, err := m.Up(t.Context())
+		migrated <- err
+	}()
+	// Until the migration waits for this transaction.
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(10 * time.Millisecond) {
+		var waits bool
+		if err := pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_locks
+			WHERE NOT granted AND relation = 'orders'::regclass
+			  AND database = (SELECT oid FROM pg_database WHERE datname = current_database()))`).Scan(&waits); err != nil {
+			t.Fatal(err)
+		}
+		if waits {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the migration does not wait for the order")
+		}
+	}
+	if _, err := tx.Exec(t.Context(), `UPDATE offers SET status = 'EXPIRED' WHERE order_id = $1`, order); err != nil {
+		t.Errorf("the app: %v", err)
+	}
+	if err := tx.Commit(t.Context()); err != nil {
+		t.Errorf("the app: %v", err)
+	}
+	if err := <-migrated; err != nil {
+		t.Errorf("the migration: %v", err)
 	}
 }

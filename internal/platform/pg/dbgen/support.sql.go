@@ -13,7 +13,7 @@ import (
 )
 
 const listDelayCandidates = `-- name: ListDelayCandidates :many
-SELECT id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at FROM orders
+SELECT id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with FROM orders
 WHERE promised_at IS NOT NULL
   AND placed_at >= $1
   AND (status IN ('ACCEPTED', 'READY', 'PICKED_UP')
@@ -61,6 +61,7 @@ func (q *Queries) ListDelayCandidates(ctx context.Context, arg ListDelayCandidat
 			&i.DeliveredAt,
 			&i.CancelledAt,
 			&i.PromisedAt,
+			&i.BatchedWith,
 		); err != nil {
 			return nil, err
 		}
@@ -109,7 +110,7 @@ func (q *Queries) ListEventsOfOrders(ctx context.Context, orderIds []uuid.UUID) 
 }
 
 const listOffersOfOrders = `-- name: ListOffersOfOrders :many
-SELECT id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at FROM offers WHERE order_id = ANY ($1::uuid[]) ORDER BY order_id, created_at, id
+SELECT id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with, surge_ratio, surge FROM offers WHERE order_id = ANY ($1::uuid[]) ORDER BY order_id, created_at, id
 `
 
 func (q *Queries) ListOffersOfOrders(ctx context.Context, orderIds []uuid.UUID) ([]Offer, error) {
@@ -130,6 +131,9 @@ func (q *Queries) ListOffersOfOrders(ctx context.Context, orderIds []uuid.UUID) 
 			&i.CreatedAt,
 			&i.ExpiresAt,
 			&i.RespondedAt,
+			&i.BatchedWith,
+			&i.SurgeRatio,
+			&i.Surge,
 		); err != nil {
 			return nil, err
 		}

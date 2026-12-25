@@ -4,6 +4,7 @@ package httpapi
 
 import (
 	"net/http"
+	"strings"
 
 	"github.com/go-chi/chi/v5"
 
@@ -12,8 +13,10 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
 	"github.com/ROKUMATE/tomato-live/internal/orders"
 	"github.com/ROKUMATE/tomato-live/internal/payments"
+	"github.com/ROKUMATE/tomato-live/internal/ratelimit"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 	"github.com/ROKUMATE/tomato-live/internal/support"
+	"github.com/ROKUMATE/tomato-live/internal/surge"
 	"github.com/ROKUMATE/tomato-live/internal/track"
 )
 
@@ -32,6 +35,10 @@ type Deps struct {
 	MockPayments bool
 	// Eval is nil outside EVAL_MODE, and then its route does not exist.
 	Eval *evalhooks.Service
+	// Surge is nil without SURGE. Its route then says so.
+	Surge *surge.Meter
+	// Limits is nil without RATE_LIMIT.
+	Limits *ratelimit.Limiter
 	// Ready lists the dependencies /readyz checks.
 	Ready []Dependency
 }
@@ -49,27 +56,48 @@ func NewRouter(d Deps) *chi.Mux {
 	mountDocs(r)
 
 	r.Route("/api", func(r chi.Router) {
-		r.Post("/auth/register", d.Auth.Register)
-		r.Post("/auth/login", d.Auth.Login)
-		r.Post("/payments/webhook", d.Payments.Webhook) // proves itself with a signature
+		logins := r.With(d.Limits.ByIP(ratelimit.Logins))
+		logins.Post("/auth/register", d.Auth.Register)
+		logins.Post("/auth/login", d.Auth.Login)
+		// It proves itself with a signature, so it needs no limit either.
+		r.Post("/payments/webhook", d.Payments.Webhook)
 		if d.Eval != nil {
-			r.Post("/eval/actors", d.Eval.CreateActors)
+			r.With(d.Limits.ByIP(ratelimit.EvalActors)).Post("/eval/actors", d.Eval.CreateActors)
 		}
 
 		// The only route that also takes its token from the query.
-		r.With(d.Auth.Tokens().AuthenticateStream).Get("/orders/{id}/track", d.Track.Track)
+		r.With(d.Auth.Tokens().AuthenticateStream, d.Limits.ByAccount(limitOf), d.Limits.Streams).
+			Get("/orders/{id}/track", d.Track.Track)
 
 		r.Group(func(r chi.Router) {
-			r.Use(d.Auth.Tokens().Authenticate)
+			r.Use(d.Auth.Tokens().Authenticate, d.Limits.ByAccount(limitOf))
 			d.Orders.Routes(r)
 			d.Riders.Routes(r)
 			d.Support.Routes(r)
+			r.With(auth.RequireRole(auth.Admin)).Get("/ops/surge", d.Surge.Handle)
 			if d.MockPayments {
 				r.Post("/payments/mock/pay", d.Payments.MockPay)
 			}
 		})
 	})
 	return r
+}
+
+// limitOf returns the bucket for a request with a token. Everything but reading,
+// ordering and pinging shares one.
+func limitOf(r *http.Request) (g ratelimit.Group, limited bool) {
+	switch path := r.URL.Path; {
+	case path == "/api/support/ask":
+		return g, false // it has a limit of its own
+	case r.Method == http.MethodGet:
+		return ratelimit.Reads, true
+	case path == "/api/orders":
+		return ratelimit.CreateOrders, true
+	case strings.HasPrefix(path, "/api/riders/") && strings.HasSuffix(path, "/location"):
+		return ratelimit.Pings, true
+	default:
+		return ratelimit.Writes, true
+	}
 }
 
 func notFound(w http.ResponseWriter, r *http.Request) {

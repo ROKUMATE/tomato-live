@@ -42,6 +42,12 @@ type offerResponse struct {
 	DistanceM int       `json:"distance_m"`
 	Pickup    geo.Point `json:"pickup"`
 	Dropoff   geo.Point `json:"dropoff"`
+	// BatchedWith is the order that the rider can fetch on the same way.
+	BatchedWith *uuid.UUID `json:"batched_with"`
+	// Surge says that riders were scarce around the restaurant when the offer was
+	// made. SurgeRatio is how many orders waited there per free slot.
+	Surge      bool     `json:"surge"`
+	SurgeRatio *float64 `json:"surge_ratio"`
 }
 
 type offersResponse struct {
@@ -61,7 +67,8 @@ func (s *Service) handleOffers(w http.ResponseWriter, r *http.Request) {
 		out.Offers[i] = offerResponse{
 			OfferID: o.ID, OrderID: o.OrderID, ExpiresAt: o.ExpiresAt, DistanceM: int(math.Round(o.DistanceM)),
 			Pickup:  geo.Point{Lat: o.PickupLat, Lng: o.PickupLng},
-			Dropoff: geo.Point{Lat: o.DropLat, Lng: o.DropLng},
+			Dropoff: geo.Point{Lat: o.DropLat, Lng: o.DropLng}, BatchedWith: o.BatchedWith,
+			Surge: o.Surge, SurgeRatio: o.SurgeRatio,
 		}
 	}
 	respond.JSON(ctx, w, http.StatusOK, out)
@@ -161,7 +168,9 @@ func refusal(offer dbgen.Offer, answer string) error {
 
 // assign gives the order to the rider. Their slot was reserved with the offer.
 func assign(ctx context.Context, tx pgx.Tx, offer dbgen.Offer, actor orders.Actor) error {
-	assigned, err := dbgen.New(tx).AssignRider(ctx, dbgen.AssignRiderParams{ID: offer.OrderID, RiderID: &offer.RiderID})
+	assigned, err := dbgen.New(tx).AssignRider(ctx, dbgen.AssignRiderParams{
+		ID: offer.OrderID, RiderID: &offer.RiderID, BatchedWith: offer.BatchedWith,
+	})
 	if err != nil {
 		return fmt.Errorf("assign rider: %w", err)
 	}
