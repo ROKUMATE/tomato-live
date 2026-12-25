@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -68,6 +69,7 @@ type options struct {
 	support      support.Config             // templates only when empty
 	limits       *ratelimit.Config          // no limits when nil
 	surgeOff     bool
+	pages        fs.FS           // none when nil
 	tracer       pgx.QueryTracer // sees every query of the app
 }
 
@@ -132,6 +134,7 @@ func newAPIWith(t *testing.T, o options) *api {
 		Track:        hub,
 		Support:      support.NewService(pool, rdb, o.support, clock.System),
 		MockPayments: !o.mockPayOff,
+		Pages:        o.pages,
 		Ready: []httpapi.Dependency{
 			{Name: "postgres", Ping: pool.Ping},
 			{Name: "redis", Ping: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},

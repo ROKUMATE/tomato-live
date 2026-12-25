@@ -3,6 +3,7 @@
 package httpapi
 
 import (
+	"io/fs"
 	"net/http"
 	"strings"
 
@@ -39,11 +40,13 @@ type Deps struct {
 	Surge *surge.Meter
 	// Limits is nil without RATE_LIMIT.
 	Limits *ratelimit.Limiter
+	// Pages is the built frontend. Without a build it is nil, and there are no pages.
+	Pages fs.FS
 	// Ready lists the dependencies /readyz checks.
 	Ready []Dependency
 }
 
-// NewRouter returns the whole API. Every route added here must also be in
+// NewRouter returns the whole API and the pages. Every route added here must also be in
 // openapi.yaml, or TestEveryRouteIsDocumented fails.
 func NewRouter(d Deps) *chi.Mux {
 	r := chi.NewRouter()
@@ -54,6 +57,11 @@ func NewRouter(d Deps) *chi.Mux {
 	r.Get("/healthz", healthz(d.Version))
 	r.Get("/readyz", readyz(d.Ready))
 	mountDocs(r)
+	if d.Pages != nil {
+		if err := mountPages(r, d.Pages); err != nil {
+			panic(err) // unreachable: web.Files has seen the index
+		}
+	}
 
 	r.Route("/api", func(r chi.Router) {
 		logins := r.With(d.Limits.ByIP(ratelimit.Logins))

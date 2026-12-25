@@ -5,5 +5,10 @@
 .env.*
 bin
 docs
-node_modules
+**/node_modules
 *.md
+web/*.md
+web/e2e
+web/screenshots
+web/dist/*
+!web/dist/.gitkeep

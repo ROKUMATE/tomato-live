@@ -8,3 +8,9 @@
 node_modules/
 /.claude/worktrees/
 /.claude/settings.local.json
+# The built frontend. The .gitkeep keeps the folder, or go:embed fails without a build.
+/web/dist/*
+!/web/dist/.gitkeep
+/web/test-results/
+/web/playwright-report/
+*.tsbuildinfo
