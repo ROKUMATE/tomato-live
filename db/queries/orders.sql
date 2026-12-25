@@ -27,10 +27,25 @@ WHERE (sqlc.narg('customer_id')::uuid IS NULL OR customer_id = sqlc.narg('custom
   AND (sqlc.narg('statuses')::text[] IS NULL OR status = ANY (sqlc.narg('statuses')::text[]))
   AND (NOT @only_eval::bool OR NOT EXISTS (
       SELECT 1 FROM users u WHERE u.id IN (customer_id, restaurant_id, rider_id) AND u.eval_batch IS NULL))
+  AND (sqlc.narg('leftover_seconds')::float8 IS NULL OR status IN ('DELIVERED', 'CANCELLED')
+       OR placed_at >= clock_timestamp() - make_interval(secs => sqlc.narg('leftover_seconds')::float8))
   AND (sqlc.narg('before_at')::timestamptz IS NULL
        OR (placed_at, id) < (sqlc.narg('before_at')::timestamptz, sqlc.narg('before_id')::uuid))
 ORDER BY placed_at DESC, id DESC
 LIMIT @max_rows;
+
+-- CountLeftovers returns how many orders leftover_seconds takes out of ListOrders. The
+-- other conditions must be the same.
+-- name: CountLeftovers :one
+SELECT count(*)::int FROM orders
+WHERE (sqlc.narg('customer_id')::uuid IS NULL OR customer_id = sqlc.narg('customer_id'))
+  AND (sqlc.narg('restaurant_id')::uuid IS NULL OR restaurant_id = sqlc.narg('restaurant_id'))
+  AND (sqlc.narg('rider_id')::uuid IS NULL OR rider_id = sqlc.narg('rider_id'))
+  AND (sqlc.narg('statuses')::text[] IS NULL OR status = ANY (sqlc.narg('statuses')::text[]))
+  AND (NOT @only_eval::bool OR NOT EXISTS (
+      SELECT 1 FROM users u WHERE u.id IN (customer_id, restaurant_id, rider_id) AND u.eval_batch IS NULL))
+  AND status IN ('PLACED', 'ACCEPTED', 'READY', 'PICKED_UP')
+  AND placed_at < clock_timestamp() - make_interval(secs => @leftover_seconds::float8);
 
 -- SetOrderStatus writes a status with its timestamp. The move to ACCEPTED also
 -- sets promised_at, once: that many seconds from now, and what the kitchen planned.

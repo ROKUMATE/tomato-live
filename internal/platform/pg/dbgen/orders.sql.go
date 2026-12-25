@@ -41,6 +41,43 @@ func (q *Queries) AddOrderEvent(ctx context.Context, arg AddOrderEventParams) er
 	return err
 }
 
+const countLeftovers = `-- name: CountLeftovers :one
+SELECT count(*)::int FROM orders
+WHERE ($1::uuid IS NULL OR customer_id = $1)
+  AND ($2::uuid IS NULL OR restaurant_id = $2)
+  AND ($3::uuid IS NULL OR rider_id = $3)
+  AND ($4::text[] IS NULL OR status = ANY ($4::text[]))
+  AND (NOT $5::bool OR NOT EXISTS (
+      SELECT 1 FROM users u WHERE u.id IN (customer_id, restaurant_id, rider_id) AND u.eval_batch IS NULL))
+  AND status IN ('PLACED', 'ACCEPTED', 'READY', 'PICKED_UP')
+  AND placed_at < clock_timestamp() - make_interval(secs => $6::float8)
+`
+
+type CountLeftoversParams struct {
+	CustomerID      *uuid.UUID
+	RestaurantID    *uuid.UUID
+	RiderID         *uuid.UUID
+	Statuses        []string
+	OnlyEval        bool
+	LeftoverSeconds float64
+}
+
+// CountLeftovers returns how many orders leftover_seconds takes out of ListOrders. The
+// other conditions must be the same.
+func (q *Queries) CountLeftovers(ctx context.Context, arg CountLeftoversParams) (int32, error) {
+	row := q.db.QueryRow(ctx, countLeftovers,
+		arg.CustomerID,
+		arg.RestaurantID,
+		arg.RiderID,
+		arg.Statuses,
+		arg.OnlyEval,
+		arg.LeftoverSeconds,
+	)
+	var column_1 int32
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const createDispatchJob = `-- name: CreateDispatchJob :exec
 INSERT INTO dispatch_jobs (order_id, ready_at)
 SELECT id, ready_at FROM orders WHERE id = $1
@@ -202,21 +239,24 @@ WHERE ($1::uuid IS NULL OR customer_id = $1)
   AND ($4::text[] IS NULL OR status = ANY ($4::text[]))
   AND (NOT $5::bool OR NOT EXISTS (
       SELECT 1 FROM users u WHERE u.id IN (customer_id, restaurant_id, rider_id) AND u.eval_batch IS NULL))
-  AND ($6::timestamptz IS NULL
-       OR (placed_at, id) < ($6::timestamptz, $7::uuid))
+  AND ($6::float8 IS NULL OR status IN ('DELIVERED', 'CANCELLED')
+       OR placed_at >= clock_timestamp() - make_interval(secs => $6::float8))
+  AND ($7::timestamptz IS NULL
+       OR (placed_at, id) < ($7::timestamptz, $8::uuid))
 ORDER BY placed_at DESC, id DESC
-LIMIT $8
+LIMIT $9
 `
 
 type ListOrdersParams struct {
-	CustomerID   *uuid.UUID
-	RestaurantID *uuid.UUID
-	RiderID      *uuid.UUID
-	Statuses     []string
-	OnlyEval     bool
-	BeforeAt     *time.Time
-	BeforeID     *uuid.UUID
-	MaxRows      int32
+	CustomerID      *uuid.UUID
+	RestaurantID    *uuid.UUID
+	RiderID         *uuid.UUID
+	Statuses        []string
+	OnlyEval        bool
+	LeftoverSeconds *float64
+	BeforeAt        *time.Time
+	BeforeID        *uuid.UUID
+	MaxRows         int32
 }
 
 // ListOrders returns the newest orders first. only_eval leaves out every order that a
@@ -228,6 +268,7 @@ func (q *Queries) ListOrders(ctx context.Context, arg ListOrdersParams) ([]Order
 		arg.RiderID,
 		arg.Statuses,
 		arg.OnlyEval,
+		arg.LeftoverSeconds,
 		arg.BeforeAt,
 		arg.BeforeID,
 		arg.MaxRows,

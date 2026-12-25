@@ -315,8 +315,8 @@ func TestOpsRiders(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 	for i, r := range got.Riders {
-		if (r.Load > 0) != (i < 2) {
-			t.Errorf("rider %d has load %d, want those with orders first", i, r.Load)
+		if (r.Load > 0) != (i == 0 || i == 3) || r.Online != (i < 3) {
+			t.Errorf("rider %d has load %d, online %v, want those online first, and among them those with orders", i, r.Load, r.Online)
 		}
 		switch r.ID {
 		case c.Riders[0].ID:
@@ -404,5 +404,130 @@ func TestSupportNamesTheMinutes(t *testing.T) {
 				t.Errorf("a reason has %v", r)
 			}
 		}
+	}
+}
+
+// leftovers adds n orders of an old test run, READY and PICKED_UP in turns, each on a
+// rider of its own who fell silent long ago.
+func (a *api) leftovers(t *testing.T, n int, customer, kitchen uuid.UUID) {
+	t.Helper()
+	a.exec(t, `
+		WITH people AS (
+			INSERT INTO users (role, name, eval_batch)
+			SELECT 'rider', 'Old ' || i, (SELECT eval_batch FROM users WHERE id = $1) FROM generate_series(1, $3) i
+			RETURNING id
+		), riding AS (
+			INSERT INTO riders (id, capacity, load) SELECT id, 2, 1 FROM people RETURNING id
+		)
+		INSERT INTO orders (customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng,
+		                    drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, promised_at, ready_at, picked_up_at)
+		SELECT $1, $2, id, CASE WHEN n % 2 = 0 THEN 'READY' ELSE 'PICKED_UP' END, 'PAID', '[]', 240, 12.97, 77.59, 12.98, 77.6,
+		       gen_random_uuid()::text, '', ago, ago, ago + interval '30 minutes', ago, CASE WHEN n % 2 = 1 THEN ago END
+		FROM (SELECT id, row_number() OVER () AS n, clock_timestamp() - interval '61 minutes' AS ago FROM riding) r`,
+		customer, kitchen, n)
+}
+
+type recentOrders struct {
+	Orders     []shownOrder
+	Leftovers  *int
+	NextCursor *string `json:"next_cursor"`
+}
+
+func (a *api) listOrders(t *testing.T, query, token string) recentOrders {
+	t.Helper()
+	return decode[recentOrders](t, a.do(t, "GET", "/api/orders"+query, "", token), http.StatusOK)
+}
+
+func TestLeftoversDontHideTheRest(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t)
+	admin, viewer := a.token(t, uuid.New(), auth.Admin), a.viewer(t)
+	c := a.city(t, 5, 1, 1)
+	customer, kitchen := c.Customers[0].ID, c.Restaurants[0].ID
+	const many = 3000
+	a.leftovers(t, many, customer, kitchen)
+
+	// One silent rider with a recent order, and one order without a rider.
+	silent := scan[uuid.UUID](t, a, `WITH u AS (INSERT INTO users (role, name, eval_batch) SELECT 'rider', 'Silent', eval_batch FROM users WHERE id = $1 RETURNING id)
+		INSERT INTO riders (id, capacity, load) SELECT id, 2, 1 FROM u RETURNING id`, customer)
+	carried, waiting := a.raceOrder(t, customer, kitchen), a.raceOrder(t, customer, kitchen)
+	a.exec(t, `UPDATE orders SET status = 'PICKED_UP', rider_id = $2, placed_at = clock_timestamp() - interval '59 minutes' WHERE id = $1`, carried, silent)
+	a.exec(t, `UPDATE orders SET status = 'READY' WHERE id = $1`, waiting)
+	// A finished order is no leftover, however old it is.
+	ended := a.raceOrder(t, customer, kitchen)
+	a.exec(t, `UPDATE orders SET status = 'DELIVERED', placed_at = clock_timestamp() - interval '1 day' WHERE id = $1`, ended)
+
+	for name, token := range map[string]string{"admin": admin, "viewer": viewer} {
+		got := a.opsRiders(t, token)
+		if len(got.Riders) != 6 || !got.Complete {
+			t.Fatalf("%s: %d riders, complete %v, want the 5 online ones and the silent one", name, len(got.Riders), got.Complete)
+		}
+		for i, r := range got.Riders {
+			if r.Online != (i < 5) || r.Online == (r.ID == silent) {
+				t.Errorf("%s: rider %d is %+v, want those online first", name, i, r)
+			}
+		}
+
+		open := a.listOrders(t, "?status=READY,PICKED_UP&recent=true&limit=100", token)
+		if len(open.Orders) != 2 || open.Orders[0].ID != waiting || open.Orders[1].ID != carried || open.NextCursor != nil {
+			t.Errorf("%s: got %d recent open orders", name, len(open.Orders))
+		}
+		if open.Leftovers == nil || *open.Leftovers != many {
+			t.Errorf("%s: %v leftovers, want %d", name, value(open.Leftovers), many)
+		}
+		if ready := a.listOrders(t, "?status=READY&recent=true", token); value(ready.Leftovers) != many/2 || len(ready.Orders) != 1 {
+			t.Errorf("%s: %v READY leftovers and %d orders", name, value(ready.Leftovers), len(ready.Orders))
+		}
+		if all := a.listOrders(t, "?recent=true", token); len(all.Orders) != 3 || all.Orders[2].ID != ended {
+			t.Errorf("%s: %d orders with finished ones, want 3", name, len(all.Orders))
+		}
+	}
+	// Without the filter nothing changes, and nobody counts.
+	for _, query := range []string{"?status=READY,PICKED_UP&limit=100", "?status=READY,PICKED_UP&limit=100&recent=false"} {
+		if all := a.listOrders(t, query, admin); len(all.Orders) != 100 || all.NextCursor == nil || all.Leftovers != nil {
+			t.Errorf("%s: %d orders, %v leftovers", query, len(all.Orders), value(all.Leftovers))
+		}
+	}
+	assertFields(t, assertError(t, a.do(t, "GET", "/api/orders?recent=maybe", "", admin), http.StatusBadRequest, "VALIDATION_FAILED"), "recent")
+
+	// Nobody touched them.
+	if n := scan[int](t, a, `SELECT count(*) FROM orders WHERE status IN ('READY', 'PICKED_UP')`); n != many+2 {
+		t.Errorf("%d open orders are left, want %d", n, many+2)
+	}
+}
+
+func TestLeftoversOfRegisteredPeopleStayPrivate(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t)
+	c := a.city(t, 1, 1, 2)
+	a.leftovers(t, 3, c.Customers[0].ID, c.Restaurants[0].ID)
+	a.leftovers(t, 4, c.Customers[1].ID, c.Restaurants[0].ID)
+	a.exec(t, `UPDATE users SET eval_batch = NULL WHERE id = $1`, c.Customers[1].ID) // like somebody who registered
+	for token, want := range map[string]int{
+		a.token(t, uuid.New(), auth.Admin): 7, a.viewer(t): 3, c.Restaurants[0].Token: 7, c.Customers[0].Token: 3, c.Riders[0].Token: 0,
+	} {
+		if got := a.listOrders(t, "?recent=true", token); value(got.Leftovers) != want || len(got.Orders) != 0 {
+			t.Errorf("%v leftovers and %d orders, want %d and none", value(got.Leftovers), len(got.Orders), want)
+		}
+	}
+}
+
+func TestOnlineRidersAreNeverCutOff(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t)
+	c := a.city(t, 700, 1, 1)
+	a.city(t, 700, 0, 0)
+	// 1,500 silent riders with orders of the last hour.
+	a.leftovers(t, 1500, c.Customers[0].ID, c.Restaurants[0].ID)
+	a.exec(t, `UPDATE orders SET placed_at = clock_timestamp()`)
+	got := a.opsRiders(t, a.token(t, uuid.New(), auth.Admin))
+	online := 0
+	for _, r := range got.Riders {
+		if r.Online {
+			online++
+		}
+	}
+	if len(got.Riders) != 2000 || got.Complete || online != 1400 {
+		t.Errorf("%d riders, %d online, complete %v, want all 1,400 who are online", len(got.Riders), online, got.Complete)
 	}
 }

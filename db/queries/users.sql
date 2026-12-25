@@ -49,14 +49,16 @@ RETURNING *;
 SELECT id, name FROM users WHERE id = ANY (@ids::uuid[]);
 
 -- ListOpsRiders returns the riders of online, and everybody who still has an order to
--- deliver. Whoever carries something comes first, so a cut never hides an order.
+-- deliver that is no leftover. Whoever is online comes first, and among them whoever
+-- carries something, so a cut takes silent riders before it takes anybody else.
 -- name: ListOpsRiders :many
 SELECT r.id, u.name, r.capacity, r.load
 FROM riders r
 JOIN users u ON u.id = r.id
 WHERE r.id IN (SELECT unnest(@online::uuid[])
                UNION
-               SELECT o.rider_id FROM orders o WHERE o.status IN ('READY', 'PICKED_UP') AND o.rider_id IS NOT NULL)
+               SELECT o.rider_id FROM orders o WHERE o.status IN ('READY', 'PICKED_UP') AND o.rider_id IS NOT NULL
+                 AND o.placed_at >= clock_timestamp() - make_interval(secs => @leftover_seconds::float8))
   AND (NOT @only_eval::bool OR u.eval_batch IS NOT NULL)
-ORDER BY r.load = 0, r.id
+ORDER BY r.id <> ALL (@online::uuid[]), r.load = 0, r.id
 LIMIT @max_rows;

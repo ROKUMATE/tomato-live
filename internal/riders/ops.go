@@ -13,6 +13,7 @@ import (
 
 	"github.com/ROKUMATE/tomato-live/internal/auth"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
+	"github.com/ROKUMATE/tomato-live/internal/orders"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
 )
 
@@ -38,7 +39,7 @@ type opsRidersResponse struct {
 }
 
 // handleOpsRiders lists every rider who is online, and those offline who still have an
-// order. A viewer sees only test accounts.
+// order that is no leftover. A viewer sees only test accounts.
 func (s *Service) handleOpsRiders(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	caller, _ := auth.PrincipalFrom(ctx)
@@ -58,6 +59,7 @@ func (s *Service) opsRiders(ctx context.Context, onlyEval bool) (opsRidersRespon
 	}
 	rows, err := dbgen.New(s.pool).ListOpsRiders(ctx, dbgen.ListOpsRidersParams{
 		Online: slices.Collect(maps.Keys(online)), OnlyEval: onlyEval, MaxRows: maxOpsRiders + 1,
+		LeftoverSeconds: orders.LeftoverAfter.Seconds(),
 	})
 	if err != nil {
 		return none, fmt.Errorf("list riders: %w", err)
