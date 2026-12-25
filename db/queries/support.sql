@@ -16,6 +16,8 @@ SELECT id, prep_minutes FROM restaurants WHERE id = ANY (@ids::uuid[]);
 SELECT * FROM orders
 WHERE promised_at IS NOT NULL
   AND placed_at >= @since
+  AND (NOT @only_eval::bool OR NOT EXISTS ( -- as in ListOrders
+      SELECT 1 FROM users u WHERE u.id IN (customer_id, restaurant_id, rider_id) AND u.eval_batch IS NULL))
   AND (status IN ('ACCEPTED', 'READY', 'PICKED_UP')
        OR COALESCE(delivered_at, cancelled_at) > promised_at)
 ORDER BY placed_at DESC, id DESC

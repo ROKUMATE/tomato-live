@@ -291,7 +291,7 @@ func TestOffersShape(t *testing.T) {
 		t.Fatalf("got %v", body)
 	}
 	got := body["offers"][0]
-	for _, key := range []string{"offer_id", "order_id", "expires_at", "distance_m", "pickup", "dropoff"} {
+	for _, key := range []string{"offer_id", "order_id", "expires_at", "distance_m", "pickup", "dropoff", "restaurant_name"} {
 		if got[key] == nil {
 			t.Errorf("%s is missing in %v", key, got)
 		}

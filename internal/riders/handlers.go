@@ -32,6 +32,7 @@ func NewService(pool *pgxpool.Pool, store *Store, nudge func()) *Service {
 
 // Routes adds the endpoints to r, which must already require a token.
 func (s *Service) Routes(r chi.Router) {
+	r.With(auth.RequireRole(auth.Admin, auth.Viewer)).Get("/ops/riders", s.handleOpsRiders)
 	r.Route("/riders/{id}", func(r chi.Router) {
 		// RequireSelf alone would let a customer in under their own id.
 		r.Use(auth.RequireRole(auth.Rider, auth.Admin), auth.RequireSelf("id"))

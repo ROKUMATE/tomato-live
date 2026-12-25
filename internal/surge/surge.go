@@ -16,6 +16,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/ROKUMATE/tomato-live/internal/auth"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
 	"github.com/ROKUMATE/tomato-live/internal/platform/clock"
 	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
@@ -48,6 +49,17 @@ type counts map[cell]Reading // only Demand and Supply, and only of the cell its
 type measurement struct {
 	at    time.Time
 	cells counts
+	// eval counts only the orders and riders of /api/eval/actors. Viewers get these, or
+	// a cell could tell them where a registered rider is.
+	eval counts
+}
+
+func (m counts) add(at geo.Point, demand, supply int) {
+	c := cellAt(at)
+	r := m[c]
+	r.Demand += demand
+	r.Supply += supply
+	m[c] = r
 }
 
 // around adds up the cells around c.
@@ -95,17 +107,16 @@ func (m *Meter) Run(ctx context.Context) {
 func (m *Meter) Measure(ctx context.Context) error {
 	ctx, cancel := context.WithTimeout(ctx, maxAge)
 	defer cancel()
-	at, cells := m.now(), counts{}
+	at, cells, eval := m.now(), counts{}, counts{}
 	q := dbgen.New(m.pool)
 	waiting, err := q.CountWaitingOrders(ctx)
 	if err != nil {
 		return fmt.Errorf("count waiting orders: %w", err)
 	}
 	for _, w := range waiting {
-		c := cellAt(geo.Point{Lat: w.PickupLat, Lng: w.PickupLng})
-		r := cells[c]
-		r.Demand += int(w.Orders)
-		cells[c] = r
+		place := geo.Point{Lat: w.PickupLat, Lng: w.PickupLng}
+		cells.add(place, int(w.Orders), 0)
+		eval.add(place, int(w.EvalOrders), 0)
 	}
 	online, err := m.riders.Online(ctx)
 	if err != nil {
@@ -120,12 +131,12 @@ func (m *Meter) Measure(ctx context.Context) error {
 		return fmt.Errorf("count free slots: %w", err)
 	}
 	for _, f := range free {
-		c := cellAt(online[f.ID])
-		r := cells[c]
-		r.Supply += int(f.Slots)
-		cells[c] = r
+		cells.add(online[f.ID], 0, int(f.Slots))
+		if f.Eval {
+			eval.add(online[f.ID], 0, int(f.Slots))
+		}
 	}
-	m.last.Store(&measurement{at, cells})
+	m.last.Store(&measurement{at, cells, eval})
 	return nil
 }
 
@@ -161,14 +172,18 @@ type response struct {
 }
 
 // Handle answers GET /api/ops/surge with every cell that has an order or a rider,
-// the worst first.
+// the worst first. A viewer gets the counts of test accounts only.
 func (m *Meter) Handle(w http.ResponseWriter, r *http.Request) {
 	out := response{Enabled: m != nil, Cells: []cellResponse{}}
 	if last := m.current(); last != nil {
 		out.MeasuredAt = &last.at
-		for c, own := range last.cells {
+		cells := last.cells
+		if p, _ := auth.PrincipalFrom(r.Context()); p.Role == auth.Viewer {
+			cells = last.eval
+		}
+		for c, own := range cells {
 			if own.Demand > 0 || own.Supply > 0 {
-				out.Cells = append(out.Cells, cellResponse{c.centre(), last.cells.around(c)})
+				out.Cells = append(out.Cells, cellResponse{c.centre(), cells.around(c)})
 			}
 		}
 	}

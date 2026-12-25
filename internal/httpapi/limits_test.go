@@ -38,6 +38,7 @@ func TestEveryRouteHasItsLimit(t *testing.T) {
 		"POST /api/auth/register":        60,
 		"POST /api/auth/login":           60,
 		"POST /api/eval/actors":          120,
+		"POST /api/eval/viewer":          120,
 		"POST /api/orders":               600,
 		"POST /api/riders/{id}/location": 600,
 		"POST /api/support/ask":          20,

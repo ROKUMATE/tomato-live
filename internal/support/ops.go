@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"github.com/ROKUMATE/tomato-live/internal/auth"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/page"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
@@ -55,8 +56,11 @@ func (s *Service) handleDelays(w http.ResponseWriter, r *http.Request) {
 	out := delaysResponse{Since: s.now().Add(-delayWindow), Complete: true, Counts: map[Reason]int{
 		PaymentPending: 0, RestaurantSlow: 0, NoRiderAvailable: 0, RidersNotResponding: 0, RiderOffline: 0, RiderSlow: 0,
 	}}
+	caller, _ := auth.PrincipalFrom(ctx)
 	all, err := s.classify(ctx, func(q *dbgen.Queries) ([]dbgen.Order, error) {
-		list, err := q.ListDelayCandidates(ctx, dbgen.ListDelayCandidatesParams{Since: out.Since, MaxRows: maxCandidates + 1})
+		list, err := q.ListDelayCandidates(ctx, dbgen.ListDelayCandidatesParams{
+			Since: out.Since, OnlyEval: caller.Role == auth.Viewer, MaxRows: maxCandidates + 1,
+		})
 		if len(list) > maxCandidates {
 			list, out.Complete = list[:maxCandidates], false
 		}

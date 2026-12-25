@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Tomato Live API
-  version: 0.3.0
+  version: 0.4.0
   description: |
     Live dispatch for food delivery.
 
@@ -12,7 +12,7 @@ info:
 
     **Limits per minute.** For each account: 600 new orders, 600 pings, 30,000 `GET` requests, 20 support
     questions, and 3,000 other requests. For each IP address: 60 logins and registrations together, and
-    120 calls to `/api/eval/actors`. The payment webhook has none. You can use a whole minute's worth at
+    120 calls each to `/api/eval/actors` and `/api/eval/viewer`. The payment webhook has none. You can use a whole minute's worth at
     once, and it comes back evenly. Every limited route answers with `RateLimit-Limit`,
     `RateLimit-Remaining` and `RateLimit-Reset` (seconds until all of it is back). Over the limit you get
     a 429 with `Retry-After`.
@@ -177,9 +177,20 @@ paths:
       tags: [orders]
       operationId: listOrders
       summary: List orders
-      description: Your own orders, newest first. Admins see every order.
+      description: |
+        Your own orders, newest first. Admins see every order. Viewers see the orders of test accounts:
+        those whose customer, restaurant and rider all came from `/api/eval/actors`.
       security: [{bearerAuth: []}]
       parameters:
+        - name: status
+          in: query
+          description: Only orders with one of these statuses, in any case
+          style: form
+          explode: false
+          schema:
+            type: array
+            items: {type: string, enum: [PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED]}
+          example: [READY, PICKED_UP]
         - {$ref: '#/components/parameters/Limit'}
         - {$ref: '#/components/parameters/Cursor'}
       responses:
@@ -252,7 +263,7 @@ paths:
 
         ```
         event: location
-        data: {"type":"location","order_id":"0a5f…","status":"PICKED_UP","rider":{"id":"77c1…","lat":12.97,"lng":77.59,"updated_at":"2026-01-31T12:00:05Z","stale":false},"eta_seconds":540,"eta_at":"2026-01-31T12:09:05Z"}
+        data: {"type":"location","order_id":"0a5f…","status":"PICKED_UP","rider":{"id":"77c1…","lat":12.97,"lng":77.59,"updated_at":"2026-01-31T12:00:05Z","stale":false},"eta_seconds":540,"eta_at":"2026-01-31T12:09:05Z","rider_name":"Ravi","stops_before":0,"placed_at":"2026-01-31T11:40:00Z", …}
         ```
       security: [{bearerAuth: []}, {queryToken: []}]
       parameters:
@@ -608,6 +619,7 @@ paths:
                   promised_at: '2026-03-01T14:22:00Z'
                   late: false
                   delay_reason: ON_TIME
+                  delay_reasons: []
                 tool_calls: [get_order, get_rider_and_eta]
                 source: llm
         '400': {$ref: '#/components/responses/BadRequest'}
@@ -627,7 +639,7 @@ paths:
       operationId: listDelays
       summary: List late orders with the reasons
       description: |
-        Admins only. The orders of the last 24 hours that are late (they ended after `promised_at`, or are
+        Admins, and viewers for the orders of test accounts. The orders of the last 24 hours that are late (they ended after `promised_at`, or are
         still open after it) or running late (their ETA is after it), newest first. Reasons follow fixed
         rules. `delay_reason` is the one that cost the most time.
 
@@ -670,7 +682,7 @@ paths:
       operationId: getSurge
       summary: Where riders are scarce
       description: |
-        Admins only. Measured every 2 seconds. The map is cut into cells of about 1 km, and each one is
+        Admins, and viewers. For a viewer, only test accounts are counted. Measured every 2 seconds. The map is cut into cells of about 1 km, and each one is
         counted together with the 8 around it. A cell surges with at least 5 waiting orders and more than
         1.5 of them per free slot. There, riders up to 12 km away are asked when nobody closer is free, and
         one rider may get two orders whose customers are up to 3 km apart.
@@ -704,6 +716,60 @@ paths:
                         surging: {type: boolean}
         '401': {$ref: '#/components/responses/Unauthorized'}
         '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+
+  /api/ops/riders:
+    get:
+      tags: [riders]
+      operationId: listOpsRiders
+      summary: Where the riders are
+      description: |
+        Admins, and viewers for test accounts. Every rider who is online, and those who are offline but
+        still have an order to deliver. Those who carry something come first. At most 2,000.
+      security: [{bearerAuth: []}]
+      responses:
+        '200':
+          description: The riders
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [riders, complete]
+                properties:
+                  riders:
+                    type: array
+                    items: {$ref: '#/components/schemas/OpsRider'}
+                  complete: {type: boolean, description: 'False when there are more than 2,000'}
+        '401': {$ref: '#/components/responses/Unauthorized'}
+        '403': {$ref: '#/components/responses/Forbidden'}
+        '429': {$ref: '#/components/responses/RateLimited'}
+        '500': {$ref: '#/components/responses/Internal'}
+        '503': {$ref: '#/components/responses/LocationsDown'}
+
+  /api/eval/viewer:
+    post:
+      tags: [eval]
+      operationId: createViewer
+      summary: Get a token that can only look
+      description: |
+        Needs no token, so it is a 404 unless the server runs with `EVAL_MODE=true`. Send no body.
+
+        The token has the role `viewer`. It may only `GET` `/api/orders` and `/api/ops/*`, and there it sees
+        only accounts and orders that came from `/api/eval/actors`, never people who registered. It stops
+        working when `EVAL_MODE` is turned off.
+      responses:
+        '201':
+          description: The token
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [token, token_type, expires_at]
+                properties:
+                  token: {type: string}
+                  token_type: {type: string, enum: [Bearer]}
+                  expires_at: {type: string, format: date-time}
         '429': {$ref: '#/components/responses/RateLimited'}
         '500': {$ref: '#/components/responses/Internal'}
 
@@ -1037,8 +1103,9 @@ components:
 
     Order:
       type: object
-      required: [id, status, total, payment_status, customer_id, restaurant_id, rider_id, batched_with, items, pickup, dropoff,
-                 placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at]
+      required: [id, status, total, payment_status, customer_id, restaurant_id, restaurant_name, rider_id, rider_name,
+                 batched_with, stops_before, items, pickup, dropoff, prep_minutes, placed_at, accepted_at, ready_at,
+                 rider_assigned_at, picked_up_at, delivered_at, cancelled_at, promised_at]
       properties:
         id: {type: string, format: uuid}
         status: {type: string, enum: [PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED]}
@@ -1046,7 +1113,14 @@ components:
         payment_status: {type: string, enum: [PENDING, PAID, REFUND_DUE]}
         customer_id: {type: string, format: uuid}
         restaurant_id: {type: string, format: uuid}
+        restaurant_name: {type: string}
         rider_id: {type: string, format: uuid, nullable: true}
+        rider_name: {type: string, nullable: true, description: Null until a rider accepted the order}
+        stops_before: {$ref: '#/components/schemas/StopsBefore'}
+        prep_minutes:
+          type: integer
+          nullable: true
+          description: How long the restaurant planned to cook when the order was accepted. Null until then
         batched_with:
           type: string
           format: uuid
@@ -1069,6 +1143,7 @@ components:
         placed_at: {type: string, format: date-time}
         accepted_at: {type: string, format: date-time, nullable: true}
         ready_at: {type: string, format: date-time, nullable: true}
+        rider_assigned_at: {type: string, format: date-time, nullable: true}
         picked_up_at: {type: string, format: date-time, nullable: true}
         delivered_at: {type: string, format: date-time, nullable: true}
         cancelled_at: {type: string, format: date-time, nullable: true}
@@ -1096,14 +1171,33 @@ components:
         eta_seconds: {type: integer, minimum: 0, nullable: true, description: 0 once delivered and null when cancelled}
         eta_at: {type: string, format: date-time, nullable: true}
 
+    StopsBefore:
+      type: integer
+      minimum: 0
+      nullable: true
+      description: |
+        How many other deliveries the rider makes before this one, as in the ETA. Null without a rider and
+        once the order is finished
+
     TrackEvent:
       allOf:
         - type: object
-          required: [type, order_id, status]
+          required: [type, order_id, status, rider_name, stops_before, placed_at, accepted_at, ready_at,
+                     rider_assigned_at, picked_up_at, delivered_at, cancelled_at, promised_at]
           properties:
             type: {type: string, enum: [snapshot, status, rider_assigned, location, eta]}
             order_id: {type: string, format: uuid}
             status: {type: string, enum: [PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED]}
+            rider_name: {type: string, nullable: true}
+            stops_before: {$ref: '#/components/schemas/StopsBefore'}
+            placed_at: {type: string, format: date-time}
+            accepted_at: {type: string, format: date-time, nullable: true}
+            ready_at: {type: string, format: date-time, nullable: true}
+            rider_assigned_at: {type: string, format: date-time, nullable: true}
+            picked_up_at: {type: string, format: date-time, nullable: true}
+            delivered_at: {type: string, format: date-time, nullable: true}
+            cancelled_at: {type: string, format: date-time, nullable: true}
+            promised_at: {type: string, format: date-time, nullable: true}
         - {$ref: '#/components/schemas/Live'}
 
     DelayReason:
@@ -1116,7 +1210,7 @@ components:
         answer: {type: string}
         facts:
           type: object
-          required: [order_id, status, eta_seconds, promised_at, late, delay_reason]
+          required: [order_id, status, eta_seconds, promised_at, late, delay_reason, delay_reasons]
           properties:
             order_id: {type: string, format: uuid, nullable: true}
             status: {type: string, nullable: true, enum: [PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED, CANCELLED, null]}
@@ -1127,6 +1221,17 @@ components:
               nullable: true
               description: Null without an order, and for one that was cancelled before it could be late
               allOf: [{$ref: '#/components/schemas/DelayReason'}]
+            delay_reasons:
+              type: array
+              description: |
+                What cost at least half a minute, in the order in which it happened. Also for an order that is
+                on time, because the promise has 5 minutes to spare
+              items:
+                type: object
+                required: [reason, minutes]
+                properties:
+                  reason: {$ref: '#/components/schemas/DelayReason'}
+                  minutes: {type: integer}
         tool_calls:
           type: array
           description: What the model looked up. Empty when it wasn't asked
@@ -1180,10 +1285,11 @@ components:
 
     Offer:
       type: object
-      required: [offer_id, order_id, expires_at, distance_m, pickup, dropoff, batched_with, surge, surge_ratio]
+      required: [offer_id, order_id, restaurant_name, expires_at, distance_m, pickup, dropoff, batched_with, surge, surge_ratio]
       properties:
         offer_id: {type: string, format: uuid}
         order_id: {type: string, format: uuid}
+        restaurant_name: {type: string}
         expires_at: {type: string, format: date-time}
         distance_m: {type: integer, description: Metres from the rider to the restaurant when the offer was made}
         pickup: {$ref: '#/components/schemas/Point'}
@@ -1207,6 +1313,19 @@ components:
       properties:
         received: {type: boolean}
         duplicate: {type: boolean}
+
+    OpsRider:
+      type: object
+      required: [id, name, lat, lng, updated_at, online, load, capacity]
+      properties:
+        id: {type: string, format: uuid}
+        name: {type: string}
+        lat: {type: number, format: double, nullable: true, description: The last known position. Null when nobody knows it}
+        lng: {type: number, format: double, nullable: true}
+        updated_at: {type: string, format: date-time, nullable: true}
+        online: {type: boolean, description: The rider has sent a position within the last 60 seconds}
+        load: {type: integer, description: Orders that the rider has and offers that are still open}
+        capacity: {type: integer}
 
     Actor:
       type: object

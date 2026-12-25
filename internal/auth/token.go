@@ -30,6 +30,11 @@ const (
 	Admin      Role = "admin"
 )
 
+// Viewer may look at ops and at the orders of test accounts, and at nothing else: see
+// ConfineViewer. It has no account, so it is not one of the four. Only
+// /api/eval/viewer gives a token for it.
+const Viewer Role = "viewer"
+
 // Valid reports whether r is one of the four roles.
 func (r Role) Valid() bool {
 	switch r {
@@ -103,7 +108,7 @@ func (t *Tokens) Verify(raw string) (Principal, error) {
 		return Principal{}, errInvalidToken
 	}
 	id, err := uuid.Parse(c.Subject)
-	if err != nil || !c.Role.Valid() {
+	if err != nil || !c.Role.Valid() && c.Role != Viewer {
 		return Principal{}, errInvalidToken
 	}
 	return Principal{ID: id, Role: c.Role}, nil

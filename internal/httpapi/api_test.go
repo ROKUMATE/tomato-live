@@ -16,6 +16,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 
@@ -67,6 +68,7 @@ type options struct {
 	support      support.Config             // templates only when empty
 	limits       *ratelimit.Config          // no limits when nil
 	surgeOff     bool
+	tracer       pgx.QueryTracer // sees every query of the app
 }
 
 func newAPI(t *testing.T) *api {
@@ -77,6 +79,15 @@ func newAPI(t *testing.T) *api {
 func newAPIWith(t *testing.T, o options) *api {
 	t.Helper()
 	pool, rdb := testkit.Postgres(t), testkit.Redis(t)
+	if o.tracer != nil {
+		cfg := pool.Config()
+		cfg.ConnConfig.Tracer = o.tracer
+		var err error
+		if pool, err = pgxpool.NewWithConfig(t.Context(), cfg); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
+	}
 	if o.redisVia != nil {
 		direct := *rdb.Options()
 		var err error
@@ -109,7 +120,7 @@ func newAPIWith(t *testing.T, o options) *api {
 		Surge:   meter,
 		Auth:    accounts,
 		Orders: orders.NewService(pool, orders.Config{
-			EvalMode: !o.evalOff, Nudge: dispatcher.Nudge, Changed: store.OrderChanged, Live: hub.Live,
+			EvalMode: !o.evalOff, Nudge: dispatcher.Nudge, Changed: store.OrderChanged, Live: hub.Live, StopsBefore: hub.StopsBefore,
 		}),
 		Payments: payments.NewService(pool, payments.Config{
 			Secret:     webhookSecret,

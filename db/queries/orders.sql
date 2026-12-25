@@ -17,19 +17,24 @@ SELECT * FROM orders WHERE id = @id;
 -- name: LockOrder :one
 SELECT * FROM orders WHERE id = @id FOR UPDATE;
 
+-- ListOrders returns the newest orders first. only_eval leaves out every order that a
+-- registered person has to do with: the customer, the restaurant or the rider.
 -- name: ListOrders :many
 SELECT * FROM orders
 WHERE (sqlc.narg('customer_id')::uuid IS NULL OR customer_id = sqlc.narg('customer_id'))
   AND (sqlc.narg('restaurant_id')::uuid IS NULL OR restaurant_id = sqlc.narg('restaurant_id'))
   AND (sqlc.narg('rider_id')::uuid IS NULL OR rider_id = sqlc.narg('rider_id'))
+  AND (sqlc.narg('statuses')::text[] IS NULL OR status = ANY (sqlc.narg('statuses')::text[]))
+  AND (NOT @only_eval::bool OR NOT EXISTS (
+      SELECT 1 FROM users u WHERE u.id IN (customer_id, restaurant_id, rider_id) AND u.eval_batch IS NULL))
   AND (sqlc.narg('before_at')::timestamptz IS NULL
        OR (placed_at, id) < (sqlc.narg('before_at')::timestamptz, sqlc.narg('before_id')::uuid))
 ORDER BY placed_at DESC, id DESC
 LIMIT @max_rows;
 
 -- SetOrderStatus writes a status with its timestamp. The move to ACCEPTED also
--- sets promised_at, once: that many seconds from now. Only orders.Transition may
--- call it.
+-- sets promised_at, once: that many seconds from now, and what the kitchen planned.
+-- Only orders.Transition may call it.
 -- name: SetOrderStatus :one
 UPDATE orders SET
     status         = @status,
@@ -41,7 +46,9 @@ UPDATE orders SET
     cancelled_at   = CASE WHEN @status = 'CANCELLED' THEN clock_timestamp() ELSE cancelled_at END,
     promised_at    = CASE WHEN @status = 'ACCEPTED'
                           THEN COALESCE(promised_at, clock_timestamp() + make_interval(secs => @promise_seconds::float8))
-                          ELSE promised_at END
+                          ELSE promised_at END,
+    prep_minutes   = CASE WHEN @status = 'ACCEPTED' THEN COALESCE(prep_minutes, sqlc.narg('prep_minutes')::int)
+                          ELSE prep_minutes END
 WHERE id = @id
 RETURNING *;
 

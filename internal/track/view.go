@@ -72,6 +72,31 @@ func (h *Hub) LiveMany(ctx context.Context, list []dbgen.Order) (map[uuid.UUID]o
 	return out, nil
 }
 
+// StopsBefore returns how many deliveries the riders make before each of these orders,
+// by order id. It leaves out orders without a rider and finished ones. It costs one
+// query, and one question to Redis, however many orders there are.
+func (h *Hub) StopsBefore(ctx context.Context, list []dbgen.Order) (map[uuid.UUID]int, error) {
+	var moving []dbgen.Order
+	var couriers []uuid.UUID
+	for _, o := range list {
+		if onTheWay(o) {
+			moving = append(moving, o)
+			couriers = append(couriers, *o.RiderID)
+		}
+	}
+	routes, err := h.routes(ctx, moving...)
+	if err != nil {
+		return nil, err
+	}
+	at := h.positions(ctx, couriers...)
+	out := make(map[uuid.UUID]int, len(moving))
+	for _, o := range moving {
+		ahead, _ := plan(routes[*o.RiderID], o, at[*o.RiderID])
+		out[o.ID] = len(ahead)
+	}
+	return out, nil
+}
+
 func kitchenIsBusy(o dbgen.Order) bool {
 	return o.Status == string(orders.Placed) || o.Status == string(orders.Accepted)
 }
@@ -152,5 +177,8 @@ func view(o dbgen.Order, known facts, at *riders.Position, now time.Time) orders
 	left := eta.Estimate(rider, ahead, own)
 	live.ETASeconds = new(int(math.Round(left.Seconds())))
 	live.ETAAt = new(now.Add(left).Round(time.Second))
+	if live.Rider != nil {
+		live.StopsBefore = new(len(ahead))
+	}
 	return live
 }

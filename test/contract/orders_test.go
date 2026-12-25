@@ -125,6 +125,7 @@ func sendEvent(t *testing.T, id, orderID, amount string) response {
 }
 
 func evalActors(t *testing.T) {
+	t.Run("shape", evalActorsShape)
 	c := newCity(t, 3, 2, 4)
 	if len(c.Riders) != 3 || len(c.Restaurants) != 2 || len(c.Customers) != 4 {
 		t.Fatalf("got %d riders, %d restaurants, %d customers", len(c.Riders), len(c.Restaurants), len(c.Customers))

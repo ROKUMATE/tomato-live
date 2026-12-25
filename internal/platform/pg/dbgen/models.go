@@ -39,28 +39,30 @@ type Offer struct {
 }
 
 type Order struct {
-	ID             uuid.UUID
-	CustomerID     uuid.UUID
-	RestaurantID   uuid.UUID
-	RiderID        *uuid.UUID
-	Status         string
-	PaymentStatus  string
-	Items          []byte
-	Total          money.Money
-	PickupLat      float64
-	PickupLng      float64
-	DropLat        float64
-	DropLng        float64
-	IdempotencyKey string
-	RequestHash    string
-	PlacedAt       time.Time
-	AcceptedAt     *time.Time
-	ReadyAt        *time.Time
-	PickedUpAt     *time.Time
-	DeliveredAt    *time.Time
-	CancelledAt    *time.Time
-	PromisedAt     *time.Time
-	BatchedWith    *uuid.UUID
+	ID              uuid.UUID
+	CustomerID      uuid.UUID
+	RestaurantID    uuid.UUID
+	RiderID         *uuid.UUID
+	Status          string
+	PaymentStatus   string
+	Items           []byte
+	Total           money.Money
+	PickupLat       float64
+	PickupLng       float64
+	DropLat         float64
+	DropLng         float64
+	IdempotencyKey  string
+	RequestHash     string
+	PlacedAt        time.Time
+	AcceptedAt      *time.Time
+	ReadyAt         *time.Time
+	PickedUpAt      *time.Time
+	DeliveredAt     *time.Time
+	CancelledAt     *time.Time
+	PromisedAt      *time.Time
+	BatchedWith     *uuid.UUID
+	PrepMinutes     *int32
+	RiderAssignedAt *time.Time
 }
 
 type OrderEvent struct {

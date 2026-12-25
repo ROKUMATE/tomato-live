@@ -63,24 +63,32 @@ func NewRouter(d Deps) *chi.Mux {
 		r.Post("/payments/webhook", d.Payments.Webhook)
 		if d.Eval != nil {
 			r.With(d.Limits.ByIP(ratelimit.EvalActors)).Post("/eval/actors", d.Eval.CreateActors)
+			r.With(d.Limits.ByIP(ratelimit.EvalViewers)).Post("/eval/viewer", d.Eval.CreateViewer)
 		}
 
+		confineViewer := auth.ConfineViewer(d.Eval != nil, viewerMay)
+
 		// The only route that also takes its token from the query.
-		r.With(d.Auth.Tokens().AuthenticateStream, d.Limits.ByAccount(limitOf), d.Limits.Streams).
+		r.With(d.Auth.Tokens().AuthenticateStream, confineViewer, d.Limits.ByAccount(limitOf), d.Limits.Streams).
 			Get("/orders/{id}/track", d.Track.Track)
 
 		r.Group(func(r chi.Router) {
-			r.Use(d.Auth.Tokens().Authenticate, d.Limits.ByAccount(limitOf))
+			r.Use(d.Auth.Tokens().Authenticate, confineViewer, d.Limits.ByAccount(limitOf))
 			d.Orders.Routes(r)
 			d.Riders.Routes(r)
 			d.Support.Routes(r)
-			r.With(auth.RequireRole(auth.Admin)).Get("/ops/surge", d.Surge.Handle)
+			r.With(auth.RequireRole(auth.Admin, auth.Viewer)).Get("/ops/surge", d.Surge.Handle)
 			if d.MockPayments {
 				r.Post("/payments/mock/pay", d.Payments.MockPay)
 			}
 		})
 	})
 	return r
+}
+
+// viewerMay is all that a viewer can do.
+func viewerMay(r *http.Request) bool {
+	return r.Method == http.MethodGet && (r.URL.Path == "/api/orders" || strings.HasPrefix(r.URL.Path, "/api/ops/"))
 }
 
 // limitOf returns the bucket for a request with a token. Everything but reading,

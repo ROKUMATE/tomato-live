@@ -67,7 +67,7 @@ func NewService(pool *pgxpool.Pool, rdb *goredis.Client, cfg Config, now clock.C
 // Routes adds the endpoints to r, which must already require a token.
 func (s *Service) Routes(r chi.Router) {
 	r.Post("/support/ask", s.handleAsk)
-	r.With(auth.RequireRole(auth.Admin)).Get("/ops/delays", s.handleDelays)
+	r.With(auth.RequireRole(auth.Admin, auth.Viewer)).Get("/ops/delays", s.handleDelays)
 }
 
 type askRequest struct {
@@ -126,7 +126,9 @@ func (s *Service) handleAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !found {
-		respond.JSON(ctx, w, http.StatusOK, askResponse{Answer: noOrderAnswer, ToolCalls: []string{}, Source: sourceTemplate})
+		respond.JSON(ctx, w, http.StatusOK, askResponse{
+			Answer: noOrderAnswer, Facts: facts{DelayReasons: []reasonCost{}}, ToolCalls: []string{}, Source: sourceTemplate,
+		})
 		return
 	}
 	out, err := s.answer(ctx, caller, id, question, mayUseModel)

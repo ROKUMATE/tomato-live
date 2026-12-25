@@ -85,6 +85,28 @@ func RequireRole(roles ...Role) func(http.Handler) http.Handler {
 	}
 }
 
+// ConfineViewer keeps viewers to the requests that may allows, so that a route nobody
+// thought of is closed to them. Without EVAL_MODE there are no viewers, and a token from
+// before it was turned off is worth nothing. Use it after Authenticate.
+func ConfineViewer(evalMode bool, may func(*http.Request) bool) func(http.Handler) http.Handler {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if p, _ := PrincipalFrom(r.Context()); p.Role == Viewer {
+				if !evalMode {
+					unauthorized(w, r, errInvalidToken)
+					return
+				}
+				if !may(r) {
+					respond.Error(r.Context(), w, respond.NewError(http.StatusForbidden, "FORBIDDEN",
+						"Your role ("+string(p.Role)+") can only read orders and ops"))
+					return
+				}
+			}
+			next.ServeHTTP(w, r)
+		})
+	}
+}
+
 // ErrNotYours is the 403 for someone else's resource.
 var ErrNotYours = respond.NewError(http.StatusForbidden, "NOT_YOURS", "This belongs to someone else")
 

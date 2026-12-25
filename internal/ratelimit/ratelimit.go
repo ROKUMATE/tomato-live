@@ -35,6 +35,7 @@ var (
 	Writes       = Group{"writes", 3000}
 	Logins       = Group{"logins", 60}
 	EvalActors   = Group{"actors", 120}
+	EvalViewers  = Group{"viewers", 120}
 )
 
 const (

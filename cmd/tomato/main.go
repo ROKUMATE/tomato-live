@@ -116,7 +116,7 @@ func serve(ctx context.Context) error {
 		Version: version,
 		Auth:    accounts,
 		Orders: orders.NewService(pool, orders.Config{
-			EvalMode: cfg.EvalMode, Nudge: dispatcher.Nudge, Changed: locations.OrderChanged, Live: hub.Live,
+			EvalMode: cfg.EvalMode, Nudge: dispatcher.Nudge, Changed: locations.OrderChanged, Live: hub.Live, StopsBefore: hub.StopsBefore,
 		}),
 		Payments: payments.NewService(pool, payments.Config{
 			Secret:     cfg.WebhookSecret,
