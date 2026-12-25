@@ -1,6 +1,9 @@
 import { Home } from './home/Home'
 import { pageOf, usePath } from './lib/router'
 import { Login } from './login/Login'
+import { OpsPage } from './ops/Ops'
+import { BoardPage } from './restaurant/BoardPage'
+import { RiderPage } from './rider/RiderPage'
 import { Tracking } from './tracking/Tracking'
 import { Column, Message, useTitle } from './ui/Page'
 
@@ -16,11 +19,11 @@ export function App() {
     case 'demo':
       return <Later title="The demo is not built yet" />
     case 'rider':
-      return <Later title="The rider’s page is not built yet" />
+      return <RiderPage />
     case 'restaurant':
-      return <Later title="The restaurant’s page is not built yet" />
+      return <BoardPage />
     case 'ops':
-      return <Later title="The ops page is not built yet" />
+      return <OpsPage />
     case 'nothing':
       return <Later title="There is nothing here" />
   }
