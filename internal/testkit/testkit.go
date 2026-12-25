@@ -169,13 +169,14 @@ func Redis(t *testing.T) *goredis.Client {
 }
 
 // restartableRedis runs redis-server in a loop: when it shuts down, it is back
-// after a second, on the same port, with nothing in it.
+// after 3 seconds, on the same port, with nothing in it. A ping waits for at most 1.5s
+// (the rate limit, then the location), so some must notice.
 var restartableRedis = sync.OnceValues(func() (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), startTimeout)
 	defer cancel()
 	c, err := testcontainers.Run(ctx, redisImage,
 		testcontainers.WithExposedPorts("6379/tcp"),
-		testcontainers.WithEntrypoint("sh", "-c", "while true; do redis-server --save '' --appendonly no; sleep 1; done"),
+		testcontainers.WithEntrypoint("sh", "-c", "while true; do redis-server --save '' --appendonly no; sleep 3; done"),
 		testcontainers.WithWaitStrategy(wait.ForLog("Ready to accept connections"), wait.ForListeningPort("6379/tcp")))
 	if c != nil {
 		track(c)
