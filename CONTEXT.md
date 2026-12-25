@@ -163,7 +163,8 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **There are no backups** of the server's database.
 - **The demo runs in the visitor's tab.** Closed too early, its order stays where it was and becomes a leftover. It also needs `MOCK_PAYMENTS`.
 - **The rider, board and ops pages poll** (every 1s, every 5s, and every 2 to 10s); only tracking and the demo's customer have a stream.
-- **Not tried:** a real phone, and a screen reader.
+- **Not tried:** a real phone, a screen reader, and the maps in Firefox. In `heavy.yml` WebKit passes everything, and Firefox 93 of 102: GitHub's machine gives it no WebGL ("AllowWebgl2:false"), so the 8 tests that need a map fail and the pages show their list instead. The ninth (`rider no-position`) waits for the browser to refuse a position, and headless Firefox leaves the question open. Playwright's Firefox doesn't start on macOS 27.3.
+- **The CI job `production` sometimes finds port 443 taken** on GitHub's machine (twice so far). Running that job again helps.
 - **A tracking page that is opened late has no trail**, on purpose.
 - **Two traces of registered people reach a viewer**, neither with a name: `batched_with` can hold the id of an order the viewer can't see, and a test rider's `load` counts every order they carry.
 - Menus can't be changed after registration.
