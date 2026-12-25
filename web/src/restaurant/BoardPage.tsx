@@ -48,7 +48,7 @@ function Board({ me: { id, token } }: { me: Me }) {
   const longest = longestWait(orders ?? [], now)
   const plan = planOf(lists.Preparing)
   const HINT: Record<ColumnName, string> = {
-    New: 'Moves on by itself once it is paid',
+    New: lists.New.some((o) => o.payment_status === 'PAID') ? 'Paid orders wait for your yes' : 'Moves on by itself once it is paid',
     Preparing: plan === null ? 'Longest first, against the time you planned' : `Longest first, against the ${plan} minutes you planned`,
     Ready: 'Longest wait first',
     'Picked up': 'Gone from here once delivered',

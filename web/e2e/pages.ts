@@ -161,7 +161,7 @@ const named = { restaurants: [{ id: order.rider_id, name: order.restaurant_name 
 const restaurant: PageState[] = [
   { page: 'restaurant', name: 'full', drawn: { ...WALL, as: 'Board' }, heading: 'Chikkanna Military Hotel', says: ['Order 9C1A waits for a rider', '18 min, 3 over plan', '9 of 15 min', '4 min. Imran K is coming', '8:31 pm, Farhan A', 'Not paid yet, 1 min'], answers: { '/api/orders': list(board) } },
   { page: 'restaurant', name: 'cancel', heading: 'Chikkanna Military Hotel', says: ['Cancel order 9C1A?', 'Yes, cancel it', 'Keep it'], answers: { '/api/orders': list(board) }, then: (page) => page.getByRole('button', { name: 'Cancel order' }).click() },
-  { page: 'restaurant', name: 'accept', heading: 'Chikkanna Military Hotel', says: ['Paid. Waits for you', 'Accept'], answers: { '/api/orders': list([{ ...board[0]!, payment_status: 'PAID' }]) } },
+  { page: 'restaurant', name: 'accept', heading: 'Chikkanna Military Hotel', says: ['Paid. Waits for you', 'Paid orders wait for your yes', 'Accept'], answers: { '/api/orders': list([{ ...board[0]!, payment_status: 'PAID' }]) } },
   { page: 'restaurant', name: 'empty', drawn: { ...WALL, as: 'Empty' }, heading: 'Chikkanna Military Hotel', says: ['No new orders', 'Nothing to cook', 'Nothing waits for a rider', 'Nothing on the road'], answers: { '/api/orders': list([]), '/api/restaurants': named } },
   { page: 'restaurant', name: 'loading', drawn: { ...WALL, as: 'Loading' }, heading: 'Your restaurant', says: ['Loading your orders'], answers: { '/api/orders': never } },
   {

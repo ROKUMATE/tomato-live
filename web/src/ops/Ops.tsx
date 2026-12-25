@@ -92,7 +92,7 @@ function Ops({ me }: { me: Me }) {
       <div className="desk:flex">
         {desk && map}
         <div className="flex flex-col gap-5 px-4 pt-3.5 pb-8 desk:w-[clamp(400px,38.8vw,558px)] desk:flex-none desk:pr-5 desk:pl-[22px]">
-          <Waiting waiting={waiting} loading={loading} left={left} />
+          <Waiting waiting={waiting} loading={!orders.data} left={left} />
           <Reasons delays={delays.data} loading={loading} />
           <Surging surge={surge.data} loading={loading} now={now} />
         </div>
