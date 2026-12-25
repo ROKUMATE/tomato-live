@@ -142,6 +142,22 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - Menus can't be changed after registration.
 - Tokens can't be revoked.
 
+## Do the bonus features help?
+
+**Not in the simulator.** One pair of runs side by side, each on a fresh stack: `--riders 60 --orders 300 --clusters --seed 42`, flags on and off. No violations and no 5xx in either.
+
+| From READY to | on, p50 | off, p50 | on, p95 | off, p95 |
+|---|---|---|---|---|
+| accept | 30.8s | 8.2s | 136.1s | 124.8s |
+| delivered | 156.5s | 142.1s | 316.7s | 306.6s |
+
+With the flags on, 42 orders were batched and 214 of 364 offers were made in a surge. One pair can't tell a small loss from chance: the seed repeats the orders and the riders, but the server places the restaurants at random. Why no gain is no surprise:
+- All 60 riders start within 1 km, so a wider radius finds nobody new. Surge is for riders who are far away, as in `scripts/demo-surge.sh`.
+- With 120 slots for 300 orders, nearly every order waits for a slot, and batching makes none.
+- Simulated riders ride to the nearest stop, whatever the server planned.
+
+Three pairs were planned. The first try ran six stacks at once, overloaded Docker and was thrown away. The second was stopped after one pair, because the laptop got hot. For better numbers, run more pairs on a server, one at a time.
+
 ## What's next
 
 1. **Deployment day**: `docs/DEPLOY.md`. The GitHub repository is still private, and the brief wants it public.
