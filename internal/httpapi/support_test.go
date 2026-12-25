@@ -680,6 +680,38 @@ func TestOpsDelays(t *testing.T) {
 	assertFields(t, assertError(t, a.do(t, "GET", "/api/ops/delays?limit=0", "", admin), http.StatusBadRequest, "VALIDATION_FAILED"), "limit")
 }
 
+// 3,000 leftovers are all late. With recent=true they are neither in the counts nor
+// among the candidates that one request looks at.
+func TestDelaysWithoutLeftovers(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t)
+	c := a.city(t, 1, 1, 1)
+	const many = 3000
+	a.leftovers(t, many, c.Customers[0].ID, c.Restaurants[0].ID)
+	recent := a.delayed(t, "RESTAURANT_SLOW", c.Customers[0], c.Restaurants[0])
+	a.exec(t, `UPDATE orders SET placed_at = clock_timestamp() - interval '59 minutes' WHERE id = $1`, recent)
+	// Delivered too late, long ago: that is history, not a leftover.
+	ended := a.delayed(t, "RESTAURANT_SLOW", c.Customers[0], c.Restaurants[0])
+	a.exec(t, `UPDATE orders SET status = 'DELIVERED', delivered_at = clock_timestamp() - interval '30 minutes' WHERE id = $1`, ended)
+
+	total := func(d delays) (n int) {
+		for _, count := range d.Counts {
+			n += count
+		}
+		return n
+	}
+	for _, token := range []string{a.token(t, uuid.New(), auth.Admin), a.viewer(t)} {
+		got := decode[delays](t, a.do(t, "GET", "/api/ops/delays?recent=true", "", token), http.StatusOK)
+		if total(got) != 2 || len(got.Orders) != 2 || got.Orders[0].OrderID != recent || got.Orders[1].OrderID != ended || !got.Complete {
+			t.Errorf("counts %v, %d orders, want the two that are no leftovers", got.Counts, len(got.Orders))
+		}
+		if all := decode[delays](t, a.do(t, "GET", "/api/ops/delays", "", token), http.StatusOK); total(all) != many+2 {
+			t.Errorf("without the filter %d orders are late, want %d", total(all), many+2)
+		}
+	}
+	assertFields(t, assertError(t, a.do(t, "GET", "/api/ops/delays?recent=1x", "", a.viewer(t)), http.StatusBadRequest, "VALIDATION_FAILED"), "recent")
+}
+
 // Not parallel: it takes over the logger of the process.
 func TestNoKeyAndNoQuestionInTheLogs(t *testing.T) {
 	var logs lockedBuffer

@@ -16,25 +16,33 @@ const listDelayCandidates = `-- name: ListDelayCandidates :many
 SELECT id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with, prep_minutes, rider_assigned_at FROM orders
 WHERE promised_at IS NOT NULL
   AND placed_at >= $1
-  AND (NOT $2::bool OR NOT EXISTS ( -- as in ListOrders
+  AND ($2::float8 IS NULL OR status IN ('DELIVERED', 'CANCELLED')
+       OR placed_at >= clock_timestamp() - make_interval(secs => $2::float8))
+  AND (NOT $3::bool OR NOT EXISTS ( -- as in ListOrders
       SELECT 1 FROM users u WHERE u.id IN (customer_id, restaurant_id, rider_id) AND u.eval_batch IS NULL))
   AND (status IN ('ACCEPTED', 'READY', 'PICKED_UP')
        OR COALESCE(delivered_at, cancelled_at) > promised_at)
 ORDER BY placed_at DESC, id DESC
-LIMIT $3
+LIMIT $4
 `
 
 type ListDelayCandidatesParams struct {
-	Since    time.Time
-	OnlyEval bool
-	MaxRows  int32
+	Since           time.Time
+	LeftoverSeconds *float64
+	OnlyEval        bool
+	MaxRows         int32
 }
 
 // ListDelayCandidates returns the orders that can be late, or can still become
 // late: what ended after its promise, and everything that is still open. An unpaid
 // order has no promise yet, so it is not among them.
 func (q *Queries) ListDelayCandidates(ctx context.Context, arg ListDelayCandidatesParams) ([]Order, error) {
-	rows, err := q.db.Query(ctx, listDelayCandidates, arg.Since, arg.OnlyEval, arg.MaxRows)
+	rows, err := q.db.Query(ctx, listDelayCandidates,
+		arg.Since,
+		arg.LeftoverSeconds,
+		arg.OnlyEval,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}

@@ -10,6 +10,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/auth"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/page"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
+	"github.com/ROKUMATE/tomato-live/internal/orders"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
 )
 
@@ -45,13 +46,24 @@ type delaysResponse struct {
 
 // handleDelays lists the orders of the last day that are late or running late. An
 // order that is running late can only be found by its ETA, so every page looks at
-// all candidates. The number of queries doesn't grow with them.
+// all candidates. The number of queries doesn't grow with them. With ?recent=true the
+// leftovers of old test runs are not among them, or they would be most of the counts.
 func (s *Service) handleDelays(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	want, err := page.Parse(r)
 	if err != nil {
 		respond.Error(ctx, w, err)
 		return
+	}
+	recent, err := orders.RecentOnly(r)
+	if err != nil {
+		respond.Error(ctx, w, err)
+		return
+	}
+	var leftoverSeconds *float64
+	if recent {
+		seconds := orders.LeftoverAfter.Seconds()
+		leftoverSeconds = &seconds
 	}
 	out := delaysResponse{Since: s.now().Add(-delayWindow), Complete: true, Counts: map[Reason]int{
 		PaymentPending: 0, RestaurantSlow: 0, NoRiderAvailable: 0, RidersNotResponding: 0, RiderOffline: 0, RiderSlow: 0,
@@ -60,6 +72,7 @@ func (s *Service) handleDelays(w http.ResponseWriter, r *http.Request) {
 	all, err := s.classify(ctx, func(q *dbgen.Queries) ([]dbgen.Order, error) {
 		list, err := q.ListDelayCandidates(ctx, dbgen.ListDelayCandidatesParams{
 			Since: out.Since, OnlyEval: caller.Role == auth.Viewer, MaxRows: maxCandidates + 1,
+			LeftoverSeconds: leftoverSeconds,
 		})
 		if len(list) > maxCandidates {
 			list, out.Complete = list[:maxCandidates], false

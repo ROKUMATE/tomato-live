@@ -648,8 +648,10 @@ paths:
         rules. `delay_reason` is the one that cost the most time.
 
         An order gets its promise when it is accepted, so unpaid orders are not here.
+        With `recent=true` the counts are without the leftovers of old test runs, which are all late.
       security: [{bearerAuth: []}]
       parameters:
+        - {$ref: '#/components/parameters/Recent'}
         - {$ref: '#/components/parameters/Limit'}
         - {$ref: '#/components/parameters/Cursor'}
       responses:
