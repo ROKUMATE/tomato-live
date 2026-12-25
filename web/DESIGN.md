@@ -258,7 +258,7 @@ Only described here, not drawn on the canvas: support's loading, error and limit
 | No map, loading, no such order, our error | | `NoTiles`, `TrackLoading`, `NotFound` (403 and 404 alike), `TrackFailed` (with `request_id`) |
 
 - **Reads** `GET /api/orders/{id}`: `status`, `payment_status`, `total`, `items[].name/quantity/price`, `pickup`, `dropoff`, `placed_at` … `cancelled_at`, `promised_at`, `batched_with`, `restaurant_id`, `rider`, `eta_seconds`, `eta_at`.
-- **Follows** `GET /api/orders/{id}/track` with `fetch` and the `Authorization` header, not with `EventSource`, so no token is in an address. Events carry names, step times and `stops_before`. After a `status` or `rider_assigned` event the order is read once more, for `payment_status` and `batched_with`. A broken stream starts again after 1 to 30 s, and the page stops following at DELIVERED and CANCELLED.
+- **Follows** `GET /api/orders/{id}/track` with `fetch` and the `Authorization` header, not with `EventSource`, so no token is in an address. Events carry names, step times and `stops_before`. After a `status` or `rider_assigned` event the order is read once more, for `payment_status` and `batched_with`. While the order is PLACED that happens after every event, because a payment alone comes as nothing but a new ETA. A broken stream starts again after 1 to 30 s, and the page stops following at DELIVERED and CANCELLED.
 - **Asks** `POST /api/support/ask` with the order and "Why is it late?": `answer`, `facts.delay_reason`, `facts.late`, `facts.eta_seconds`. The answer is dated ("Asked at 8:40 pm"), since the number above goes on. At most 20 a minute.
 - **Pays** `POST /api/payments/mock/pay`, 404 when the server has no mock payments; then hide the button.
 

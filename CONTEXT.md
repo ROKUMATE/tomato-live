@@ -124,6 +124,7 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **Lists** use `limit` and an opaque `cursor`, and need a token.
 - **Register:** restaurants must send `location`. Admins come only from `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
 - **`RequireRole` does not imply admin**; `RequireOwner` and `RequireSelf` let admins through.
+- **Run `make race` with nothing else running.** Next to the contract tests, `TestWorkerDiesAfterLeasing` once missed its 1.7s (1 of 20). Alone it passes 20 of 20. With 14 busy loops, `main` and step 9 had the same median times, and one miss in 80 runs of each test on step 9, none on `main`.
 - **The main race must also pass on a small CI runner.** It failed there with the invariants intact: with `-race` on 2 slow CPUs, pings took over 1s (503) and dispatch ticks over 5s (the lease). So `make test` runs `test/race` last and by itself, riders in that test poll every 100–200ms and ping every 5s, and its lease is 30s. A 5xx or a logged error still fails it. To reproduce a slow runner, pin Postgres, Redis and the test binary to one CPU with `docker run --cpuset-cpus`.
 - **A job goes as soon as its order is found finished**, also in the offer and retry steps, not only in settle. Before, an order cancelled in the middle of a tick left its job until the lease ended. `TestOrderFinishedDuringATick`.
 - **Pools:** `DB_MAX_CONNS` is 30; compose Postgres allows 200 connections. Tests need a server that allows about 300 (the containers allow 500).
@@ -157,6 +158,7 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **The text under the demo button promises ops**, which comes with `/demo`.
 - **Not tried:** a real phone, a screen reader, Safari and Firefox. The browser tests run in Chromium only.
 - **A tracking page that is opened late has no trail**, on purpose.
+- **Two traces of registered people reach a viewer**, neither with a name: `batched_with` can hold the id of an order the viewer can't see, and a test rider's `load` counts every order they carry.
 - Menus can't be changed after registration.
 - Tokens can't be revoked.
 
