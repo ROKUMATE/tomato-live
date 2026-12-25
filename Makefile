@@ -18,10 +18,11 @@ SQLC_VERSION          := v1.31.1
 GOLANGCI_LINT := $(BIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 SQLC          := $(BIN)/sqlc-$(SQLC_VERSION)
 
-.PHONY: help dev down logs prod prod-down test race lint shellcheck contract sim build generate generate-check
+.PHONY: help dev down logs prod prod-down test race lint shellcheck contract sim build generate generate-check \
+	web web-dev web-test web-e2e web-generate web-generate-check
 
 help: ## List the commands
-	@awk -F':.*## ' '/^[a-z-]+:.*## / {printf "  make %-15s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk -F':.*## ' '/^[a-z0-9-]+:.*## / {printf "  make %-19s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 dev: .env ## Build and start app, Postgres and Redis in Docker
 	$(COMPOSE) up --build --detach --wait
@@ -81,6 +82,28 @@ generate: $(SQLC) ## Regenerate the sqlc code
 
 generate-check: $(SQLC) ## Fail if the committed sqlc code is out of date
 	$(SQLC) diff
+
+web: web/node_modules ## Build the pages into web/dist, for the next make build
+	cd web && npm run build
+
+web-dev: web/node_modules ## The pages at :5173, with reloading and the API of BASE_URL
+	cd web && BASE_URL=$(BASE_URL) npm run dev
+
+web-test: web/node_modules ## Types, lint and unit tests of the pages
+	cd web && npm run typecheck && npm run lint && npm test
+
+web-e2e: web/node_modules ## Playwright against BASE_URL (ARGS=home.spec.ts)
+	cd web && npx playwright install chromium && BASE_URL=$(BASE_URL) npm run e2e -- $(ARGS)
+
+web-generate: web/node_modules ## Regenerate the pages' types from openapi.yaml
+	cd web && npm run generate
+
+web-generate-check: web/node_modules ## Fail if those types are out of date
+	cd web && npm run generate -- --check
+
+web/node_modules: web/package.json web/package-lock.json
+	cd web && npm ci --no-audit --no-fund
+	@touch $@
 
 $(GOLANGCI_LINT):
 	GOBIN=$(BIN) go install github.com/golangci/golangci-lint/v2/cmd/golangci-lint@$(GOLANGCI_LINT_VERSION)

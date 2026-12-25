@@ -31,6 +31,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/support"
 	"github.com/ROKUMATE/tomato-live/internal/surge"
 	"github.com/ROKUMATE/tomato-live/internal/track"
+	"github.com/ROKUMATE/tomato-live/web"
 )
 
 // version is the commit of this build. The Dockerfile sets it.
@@ -116,7 +117,7 @@ func serve(ctx context.Context) error {
 		Version: version,
 		Auth:    accounts,
 		Orders: orders.NewService(pool, orders.Config{
-			EvalMode: cfg.EvalMode, Nudge: dispatcher.Nudge, Changed: locations.OrderChanged, Live: hub.Live,
+			EvalMode: cfg.EvalMode, Nudge: dispatcher.Nudge, Changed: locations.OrderChanged, Live: hub.Live, StopsBefore: hub.StopsBefore,
 		}),
 		Payments: payments.NewService(pool, payments.Config{
 			Secret:     cfg.WebhookSecret,
@@ -132,10 +133,14 @@ func serve(ctx context.Context) error {
 			OfflineAfter: cfg.OfflineAfter, Live: hub.LiveMany,
 		}, clock.System),
 		MockPayments: cfg.MockPayments,
+		Pages:        web.Files(),
 		Ready: []httpapi.Dependency{
 			{Name: "postgres", Ping: pool.Ping},
 			{Name: "redis", Ping: func(ctx context.Context) error { return rdb.Ping(ctx).Err() }},
 		},
+	}
+	if deps.Pages == nil {
+		slog.Warn("the frontend is not in this binary, only the API: run `make web` before building")
 	}
 	if cfg.RateLimit {
 		deps.Limits = ratelimit.New(rdb, ratelimit.Config{TrustedProxy: cfg.TrustedProxy})

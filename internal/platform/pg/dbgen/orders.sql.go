@@ -57,7 +57,7 @@ INSERT INTO orders (customer_id, restaurant_id, items, total, pickup_lat, pickup
 VALUES ($1, $2, $3, $4, $5, $6,
         $7, $8, $9, $10)
 ON CONFLICT (customer_id, idempotency_key) DO NOTHING
-RETURNING id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with
+RETURNING id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with, prep_minutes, rider_assigned_at
 `
 
 type CreateOrderParams struct {
@@ -111,12 +111,14 @@ func (q *Queries) CreateOrder(ctx context.Context, arg CreateOrderParams) (Order
 		&i.CancelledAt,
 		&i.PromisedAt,
 		&i.BatchedWith,
+		&i.PrepMinutes,
+		&i.RiderAssignedAt,
 	)
 	return i, err
 }
 
 const getOrder = `-- name: GetOrder :one
-SELECT id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with FROM orders WHERE id = $1
+SELECT id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with, prep_minutes, rider_assigned_at FROM orders WHERE id = $1
 `
 
 func (q *Queries) GetOrder(ctx context.Context, id uuid.UUID) (Order, error) {
@@ -145,12 +147,14 @@ func (q *Queries) GetOrder(ctx context.Context, id uuid.UUID) (Order, error) {
 		&i.CancelledAt,
 		&i.PromisedAt,
 		&i.BatchedWith,
+		&i.PrepMinutes,
+		&i.RiderAssignedAt,
 	)
 	return i, err
 }
 
 const getOrderByKey = `-- name: GetOrderByKey :one
-SELECT id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with FROM orders WHERE customer_id = $1 AND idempotency_key = $2
+SELECT id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with, prep_minutes, rider_assigned_at FROM orders WHERE customer_id = $1 AND idempotency_key = $2
 `
 
 type GetOrderByKeyParams struct {
@@ -184,35 +188,46 @@ func (q *Queries) GetOrderByKey(ctx context.Context, arg GetOrderByKeyParams) (O
 		&i.CancelledAt,
 		&i.PromisedAt,
 		&i.BatchedWith,
+		&i.PrepMinutes,
+		&i.RiderAssignedAt,
 	)
 	return i, err
 }
 
 const listOrders = `-- name: ListOrders :many
-SELECT id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with FROM orders
+SELECT id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with, prep_minutes, rider_assigned_at FROM orders
 WHERE ($1::uuid IS NULL OR customer_id = $1)
   AND ($2::uuid IS NULL OR restaurant_id = $2)
   AND ($3::uuid IS NULL OR rider_id = $3)
-  AND ($4::timestamptz IS NULL
-       OR (placed_at, id) < ($4::timestamptz, $5::uuid))
+  AND ($4::text[] IS NULL OR status = ANY ($4::text[]))
+  AND (NOT $5::bool OR NOT EXISTS (
+      SELECT 1 FROM users u WHERE u.id IN (customer_id, restaurant_id, rider_id) AND u.eval_batch IS NULL))
+  AND ($6::timestamptz IS NULL
+       OR (placed_at, id) < ($6::timestamptz, $7::uuid))
 ORDER BY placed_at DESC, id DESC
-LIMIT $6
+LIMIT $8
 `
 
 type ListOrdersParams struct {
 	CustomerID   *uuid.UUID
 	RestaurantID *uuid.UUID
 	RiderID      *uuid.UUID
+	Statuses     []string
+	OnlyEval     bool
 	BeforeAt     *time.Time
 	BeforeID     *uuid.UUID
 	MaxRows      int32
 }
 
+// ListOrders returns the newest orders first. only_eval leaves out every order that a
+// registered person has to do with: the customer, the restaurant or the rider.
 func (q *Queries) ListOrders(ctx context.Context, arg ListOrdersParams) ([]Order, error) {
 	rows, err := q.db.Query(ctx, listOrders,
 		arg.CustomerID,
 		arg.RestaurantID,
 		arg.RiderID,
+		arg.Statuses,
+		arg.OnlyEval,
 		arg.BeforeAt,
 		arg.BeforeID,
 		arg.MaxRows,
@@ -247,6 +262,8 @@ func (q *Queries) ListOrders(ctx context.Context, arg ListOrdersParams) ([]Order
 			&i.CancelledAt,
 			&i.PromisedAt,
 			&i.BatchedWith,
+			&i.PrepMinutes,
+			&i.RiderAssignedAt,
 		); err != nil {
 			return nil, err
 		}
@@ -316,7 +333,7 @@ func (q *Queries) ListRiderStops(ctx context.Context, riderIds []uuid.UUID) ([]L
 }
 
 const lockOrder = `-- name: LockOrder :one
-SELECT id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with FROM orders WHERE id = $1 FOR UPDATE
+SELECT id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with, prep_minutes, rider_assigned_at FROM orders WHERE id = $1 FOR UPDATE
 `
 
 // LockOrder is the first statement of every transaction that changes an order.
@@ -346,6 +363,8 @@ func (q *Queries) LockOrder(ctx context.Context, id uuid.UUID) (Order, error) {
 		&i.CancelledAt,
 		&i.PromisedAt,
 		&i.BatchedWith,
+		&i.PrepMinutes,
+		&i.RiderAssignedAt,
 	)
 	return i, err
 }
@@ -397,26 +416,30 @@ UPDATE orders SET
     cancelled_at   = CASE WHEN $1 = 'CANCELLED' THEN clock_timestamp() ELSE cancelled_at END,
     promised_at    = CASE WHEN $1 = 'ACCEPTED'
                           THEN COALESCE(promised_at, clock_timestamp() + make_interval(secs => $3::float8))
-                          ELSE promised_at END
-WHERE id = $4
-RETURNING id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with
+                          ELSE promised_at END,
+    prep_minutes   = CASE WHEN $1 = 'ACCEPTED' THEN COALESCE(prep_minutes, $4::int)
+                          ELSE prep_minutes END
+WHERE id = $5
+RETURNING id, customer_id, restaurant_id, rider_id, status, payment_status, items, total, pickup_lat, pickup_lng, drop_lat, drop_lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with, prep_minutes, rider_assigned_at
 `
 
 type SetOrderStatusParams struct {
 	Status         string
 	PaymentStatus  string
 	PromiseSeconds float64
+	PrepMinutes    *int32
 	ID             uuid.UUID
 }
 
 // SetOrderStatus writes a status with its timestamp. The move to ACCEPTED also
-// sets promised_at, once: that many seconds from now. Only orders.Transition may
-// call it.
+// sets promised_at, once: that many seconds from now, and what the kitchen planned.
+// Only orders.Transition may call it.
 func (q *Queries) SetOrderStatus(ctx context.Context, arg SetOrderStatusParams) (Order, error) {
 	row := q.db.QueryRow(ctx, setOrderStatus,
 		arg.Status,
 		arg.PaymentStatus,
 		arg.PromiseSeconds,
+		arg.PrepMinutes,
 		arg.ID,
 	)
 	var i Order
@@ -443,6 +466,8 @@ func (q *Queries) SetOrderStatus(ctx context.Context, arg SetOrderStatusParams) 
 		&i.CancelledAt,
 		&i.PromisedAt,
 		&i.BatchedWith,
+		&i.PrepMinutes,
+		&i.RiderAssignedAt,
 	)
 	return i, err
 }

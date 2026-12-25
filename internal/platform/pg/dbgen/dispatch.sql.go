@@ -65,18 +65,24 @@ func (q *Queries) AnswerOffer(ctx context.Context, arg AnswerOfferParams) (Offer
 }
 
 const assignRider = `-- name: AssignRider :execrows
-UPDATE orders SET rider_id = $1, batched_with = $2
-WHERE id = $3 AND status = 'READY' AND rider_id IS NULL
+UPDATE orders SET rider_id = $1, batched_with = $2, rider_assigned_at = $3
+WHERE id = $4 AND status = 'READY' AND rider_id IS NULL
 `
 
 type AssignRiderParams struct {
-	RiderID     *uuid.UUID
-	BatchedWith *uuid.UUID
-	ID          uuid.UUID
+	RiderID         *uuid.UUID
+	BatchedWith     *uuid.UUID
+	RiderAssignedAt *time.Time
+	ID              uuid.UUID
 }
 
 func (q *Queries) AssignRider(ctx context.Context, arg AssignRiderParams) (int64, error) {
-	result, err := q.db.Exec(ctx, assignRider, arg.RiderID, arg.BatchedWith, arg.ID)
+	result, err := q.db.Exec(ctx, assignRider,
+		arg.RiderID,
+		arg.BatchedWith,
+		arg.RiderAssignedAt,
+		arg.ID,
+	)
 	if err != nil {
 		return 0, err
 	}
@@ -338,25 +344,27 @@ func (q *Queries) ListMates(ctx context.Context, orderID uuid.UUID) ([]ListMates
 
 const listRiderOffers = `-- name: ListRiderOffers :many
 SELECT f.id, f.order_id, f.expires_at, f.distance_m, f.batched_with, f.surge, f.surge_ratio,
-       o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
+       o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng, restaurant.name AS restaurant_name
 FROM offers f
 JOIN orders o ON o.id = f.order_id
+JOIN users restaurant ON restaurant.id = o.restaurant_id
 WHERE f.rider_id = $1 AND f.status = 'PENDING' AND f.expires_at > clock_timestamp()
 ORDER BY f.created_at, f.id
 `
 
 type ListRiderOffersRow struct {
-	ID          uuid.UUID
-	OrderID     uuid.UUID
-	ExpiresAt   time.Time
-	DistanceM   float64
-	BatchedWith *uuid.UUID
-	Surge       bool
-	SurgeRatio  *float64
-	PickupLat   float64
-	PickupLng   float64
-	DropLat     float64
-	DropLng     float64
+	ID             uuid.UUID
+	OrderID        uuid.UUID
+	ExpiresAt      time.Time
+	DistanceM      float64
+	BatchedWith    *uuid.UUID
+	Surge          bool
+	SurgeRatio     *float64
+	PickupLat      float64
+	PickupLng      float64
+	DropLat        float64
+	DropLng        float64
+	RestaurantName string
 }
 
 func (q *Queries) ListRiderOffers(ctx context.Context, riderID uuid.UUID) ([]ListRiderOffersRow, error) {
@@ -380,6 +388,7 @@ func (q *Queries) ListRiderOffers(ctx context.Context, riderID uuid.UUID) ([]Lis
 			&i.PickupLng,
 			&i.DropLat,
 			&i.DropLng,
+			&i.RestaurantName,
 		); err != nil {
 			return nil, err
 		}

@@ -1,5 +1,6 @@
 // Package evalhooks serves /api/eval/actors, which gives the judges' tests a
-// city full of accounts. Anyone can call it, so it exists only in EVAL_MODE.
+// city full of accounts, and /api/eval/viewer, which lets the demo look at ops.
+// Anyone can call them, so they exist only in EVAL_MODE.
 package evalhooks
 
 import (

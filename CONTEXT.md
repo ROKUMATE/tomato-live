@@ -4,7 +4,7 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons) and 7 (deployment) are merged. Step 8 (rate limits, batching, surge) is on branch `step-8-bonus`. Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
+Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons), 7 (deployment) and 8 (rate limits, batching, surge) are merged. Step 9 part one is merged into `main`: the design of the frontend (`web/DESIGN.md`), the API for it, the foundation, tracking and home. Rider, restaurant, ops and demo pages come next, on branch `step-9c-screens`. Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
 
 Working:
 - Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
@@ -23,7 +23,10 @@ Working:
 - **Simulator** in `cmd/sim` (G2), over HTTP only. `history.go` is its record, `check.go` the rules, both free of I/O. It names every 5xx with its request id. The linter forbids it, `cmd/demo` and `test/contract` to import `internal/`.
 - **Stream tests** in `internal/httpapi/track_test.go` run through the real `httpapi.Serve` with its timeouts. The load test and the goroutine count are not parallel, on purpose. Hub tests with a movable clock are in `internal/track`.
 - **Deployment** (`docker-compose.prod.yml`, `deploy/`, `scripts/`; ARCHITECTURE section 2). `deploy/on-server.sh` is the part that runs on the server, and every release brings its own copy. `scripts/verify-live.sh` checks a deployment from outside; its own checks are `test/contract/live_test.go` (build tag `live`). `test/deploy/run.sh` tries all of it against a container that stands in for the server.
-- CI: lint, shellcheck, sqlc check, tests with `-race`, the race suite 3 times with the flags on and off, build, `make dev`, a short simulation, `make contract`, the demos, and the production stack with `make contract` through Caddy.
+- **API for the pages**: names, `stops_before` and step times on orders and events, `?status=`, `GET /api/ops/riders`, and the role `viewer` (ARCHITECTURE sections 8 and 12). `TestViewerMayOnlyRead` in `internal/httpapi/viewer_test.go` tries every route with a viewer's token.
+- **Pages** (`web/`, `web/web.go`, `internal/httpapi/pages.go`). `src/api/stream.ts` follows an order with fetch, `src/tracking/view.ts` says what the page says, `src/map/engine.ts` moves pins and plates outside React, `src/map/place.ts` decides which plate goes where, `src/demo/script.ts` plays the home page's demo.
+- **Browser tests** (`web/e2e`): `states.ts` is the table of all states with the canvas's data, used for the checks and for the pictures in `web/screenshots`. `tracking.spec.ts` and `home.spec.ts` need a real server.
+- CI: the pages (types up to date, lint, unit tests, build, Playwright with stubbed tiles), lint, shellcheck, sqlc check, tests with `-race`, the race suite 3 times with the flags on and off (20 times and the big simulation: `heavy.yml`, by hand), build, `make dev`, a short simulation, `make contract`, the demos, and the production stack with `make contract` through Caddy.
 
 ## Only a real server can prove
 
@@ -38,6 +41,17 @@ Everything else about the deployment was tried on a laptop. Still open until the
 
 ## Decisions
 
+- **The frontend's design is "By place"** (the user's choice out of three): a green map, one big number, facts where they happened. `web/DESIGN.md` has the rules and the link to the canvas.
+- **Tomato red means "live, or needs attention now"** (the user's rule), and never alone. So riders on the ops map are never red, and a late order isn't either.
+- **Maps are MapLibre with OpenFreeMap tiles**, recoloured (the user's choice). They come from outside, so every screen must work without them.
+- **We draw no route ahead and no invented trail** (the user's rule). A trail is only what this page has received.
+- **`EVAL_MODE` off also ends old viewer tokens** (401), not only the route.
+- **A viewer sees an order only if everybody on it is from `/api/eval/actors`** (the user agreed). So an eval order that a registered rider takes disappears for them.
+- **Unbuilt pages already return HTML**, one line and a link home, so their addresses don't change later.
+- **The map's file is asked for only after the text is painted.** With both at once, Lighthouse had the ETA at 3.8s on a slow phone, afterwards at 1.8s.
+- **`web/dist` holds only `.gitkeep` in git.** `go build` and `go test` work without Node, and `web.Files()` is then nil.
+- **`tsc` doesn't run in the Dockerfile**, only in CI: releases are built on the 4 GB server. The Node stage works with 512 MB.
+- **The fonts are served by us** (Anek Latin and Anek Devanagari, OFL 1.1), so no page depends on Google.
 - **Reads have a limit of their own**, 30,000 per minute (the user's choice). Polling offers every second and following orders must not use up the 3,000 for everything else.
 - **The flags are on in the code too**, not only in `.env.example`, so an old `.env` on a server doesn't silently lack a feature.
 - **`batched_with` has no foreign key**, on purpose: with one, offering the second order while the first is delivered is a deadlock. Seen in `TestBatchWhileTheFirstOrderEnds`.
@@ -110,6 +124,8 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **Lists** use `limit` and an opaque `cursor`, and need a token.
 - **Register:** restaurants must send `location`. Admins come only from `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
 - **`RequireRole` does not imply admin**; `RequireOwner` and `RequireSelf` let admins through.
+- **Heavy checks run on GitHub, not on the laptop**, which overheats (CLAUDE.md "Laptop"). A push of only `.md` files or `web/screenshots` runs no CI.
+- **Run `make race` with nothing else running.** Next to the contract tests, `TestWorkerDiesAfterLeasing` once missed its 1.7s (1 of 20). Alone it passes 20 of 20. With 14 busy loops, `main` and step 9 had the same median times, and one miss in 80 runs of each test on step 9, none on `main`.
 - **The main race must also pass on a small CI runner.** It failed there with the invariants intact: with `-race` on 2 slow CPUs, pings took over 1s (503) and dispatch ticks over 5s (the lease). So `make test` runs `test/race` last and by itself, riders in that test poll every 100–200ms and ping every 5s, and its lease is 30s. A 5xx or a logged error still fails it. To reproduce a slow runner, pin Postgres, Redis and the test binary to one CPU with `docker run --cpuset-cpus`.
 - **A job goes as soon as its order is found finished**, also in the offer and retry steps, not only in settle. Before, an order cancelled in the middle of a tick left its job until the lease ended. `TestOrderFinishedDuringATick`.
 - **Pools:** `DB_MAX_CONNS` is 30; compose Postgres allows 200 connections. Tests need a server that allows about 300 (the containers allow 500).
@@ -139,6 +155,11 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **`REFUND_DUE` is only a mark.** Nobody pays the money back, and support doesn't say that anybody will.
 - **A deployment takes the site away for about a second** (measured on the stand-in), because Caddy is replaced too. While only the app is replaced, requests wait up to 5s. Open streams are cut and browsers connect again.
 - **There are no backups** of the server's database.
+- **The demo's script runs in the visitor's tab.** Closed too early, its order stays where it was. It also needs `MOCK_PAYMENTS`; without it, the page stops at "Waiting for your payment".
+- **The text under the demo button promises ops**, which comes with `/demo`.
+- **Not tried:** a real phone, a screen reader, Safari and Firefox. The browser tests run in Chromium only.
+- **A tracking page that is opened late has no trail**, on purpose.
+- **Two traces of registered people reach a viewer**, neither with a name: `batched_with` can hold the id of an order the viewer can't see, and a test rider's `load` counts every order they carry.
 - Menus can't be changed after registration.
 - Tokens can't be revoked.
 
@@ -160,5 +181,5 @@ Three pairs were planned. The first try ran six stacks at once, overloaded Docke
 
 ## What's next
 
-1. **Deployment day**: `docs/DEPLOY.md`. The GitHub repository is still private, and the brief wants it public.
-2. The optional frontend.
+1. **Deployment day**: `docs/DEPLOY.md`. The GitHub repository is still private, and the brief wants it public. The home page will link to it too.
+2. **Frontend, part two**: rider, restaurant, ops and demo pages. The API for them is there. Most parts are in `web/src/ui` and `web/src/map`; the script in `web/src/demo` is the start of `/demo`.

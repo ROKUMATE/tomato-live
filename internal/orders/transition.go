@@ -132,13 +132,16 @@ func Transition(ctx context.Context, tx pgx.Tx, id uuid.UUID, to Status, actor A
 		payment = RefundDue
 	}
 	var promise time.Duration
+	var prep *int32
 	if to == Accepted {
-		if promise, err = promiseFor(ctx, q, order); err != nil {
-			return Change{}, err
+		planned, err := q.GetPrepMinutes(ctx, order.RestaurantID)
+		if err != nil {
+			return Change{}, fmt.Errorf("load prep time: %w", err)
 		}
+		promise, prep = promiseFor(order, planned), &planned
 	}
 	order, err = q.SetOrderStatus(ctx, dbgen.SetOrderStatusParams{
-		ID: id, Status: string(to), PaymentStatus: payment, PromiseSeconds: promise.Seconds(),
+		ID: id, Status: string(to), PaymentStatus: payment, PromiseSeconds: promise.Seconds(), PrepMinutes: prep,
 	})
 	if err != nil {
 		return Change{}, fmt.Errorf("set order status: %w", err)
@@ -167,16 +170,12 @@ const promiseSlack = 5 * time.Minute
 
 // promiseFor returns how long after ACCEPTED we promise an order: its ETA at that
 // moment, when the kitchen starts and there is no rider yet, and some slack.
-func promiseFor(ctx context.Context, q *dbgen.Queries, o dbgen.Order) (time.Duration, error) {
-	prep, err := q.GetPrepMinutes(ctx, o.RestaurantID)
-	if err != nil {
-		return 0, fmt.Errorf("load prep time: %w", err)
-	}
+func promiseFor(o dbgen.Order, prep int32) time.Duration {
 	return promiseSlack + eta.Estimate(nil, nil, eta.Order{
 		Pickup:   geo.Point{Lat: o.PickupLat, Lng: o.PickupLng},
 		Drop:     geo.Point{Lat: o.DropLat, Lng: o.DropLng},
 		PrepLeft: time.Duration(prep) * time.Minute,
-	}), nil
+	})
 }
 
 // check decides whether actor may move order to a status. An owner asking for

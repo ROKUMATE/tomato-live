@@ -158,6 +158,58 @@ func (q *Queries) GetUserByEmail(ctx context.Context, email *string) (User, erro
 	return i, err
 }
 
+const listOpsRiders = `-- name: ListOpsRiders :many
+SELECT r.id, u.name, r.capacity, r.load
+FROM riders r
+JOIN users u ON u.id = r.id
+WHERE r.id IN (SELECT unnest($1::uuid[])
+               UNION
+               SELECT o.rider_id FROM orders o WHERE o.status IN ('READY', 'PICKED_UP') AND o.rider_id IS NOT NULL)
+  AND (NOT $2::bool OR u.eval_batch IS NOT NULL)
+ORDER BY r.load = 0, r.id
+LIMIT $3
+`
+
+type ListOpsRidersParams struct {
+	Online   []uuid.UUID
+	OnlyEval bool
+	MaxRows  int32
+}
+
+type ListOpsRidersRow struct {
+	ID       uuid.UUID
+	Name     string
+	Capacity int32
+	Load     int32
+}
+
+// ListOpsRiders returns the riders of online, and everybody who still has an order to
+// deliver. Whoever carries something comes first, so a cut never hides an order.
+func (q *Queries) ListOpsRiders(ctx context.Context, arg ListOpsRidersParams) ([]ListOpsRidersRow, error) {
+	rows, err := q.db.Query(ctx, listOpsRiders, arg.Online, arg.OnlyEval, arg.MaxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOpsRidersRow
+	for rows.Next() {
+		var i ListOpsRidersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Name,
+			&i.Capacity,
+			&i.Load,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRestaurants = `-- name: ListRestaurants :many
 SELECT r.id, r.lat, r.lng, r.prep_minutes, r.menu, u.name, u.created_at
 FROM restaurants r
@@ -202,6 +254,35 @@ func (q *Queries) ListRestaurants(ctx context.Context, arg ListRestaurantsParams
 			&i.Name,
 			&i.CreatedAt,
 		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUserNames = `-- name: ListUserNames :many
+SELECT id, name FROM users WHERE id = ANY ($1::uuid[])
+`
+
+type ListUserNamesRow struct {
+	ID   uuid.UUID
+	Name string
+}
+
+func (q *Queries) ListUserNames(ctx context.Context, ids []uuid.UUID) ([]ListUserNamesRow, error) {
+	rows, err := q.db.Query(ctx, listUserNames, ids)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListUserNamesRow
+	for rows.Next() {
+		var i ListUserNamesRow
+		if err := rows.Scan(&i.ID, &i.Name); err != nil {
 			return nil, err
 		}
 		items = append(items, i)

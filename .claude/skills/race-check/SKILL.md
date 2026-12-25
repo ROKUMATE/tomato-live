@@ -1,11 +1,22 @@
 ---
 name: race-check
-description: Prove dispatch is safe under concurrency. Runs the dispatch race tests with -race -count=20, then the simulator, then the SQL invariant queries. Use after any change to dispatch, offers, order status or rider load.
+description: Prove dispatch is safe under concurrency. The dispatch race tests with -race -count=20, the simulator and the SQL invariant queries, run on GitHub by heavy.yml. Use after any change to dispatch, offers, order status or rider load.
 ---
 
 # race-check
 
-Run the three parts in order. Keep going after a failure, so that the report is complete.
+**On GitHub, by default.** The laptop overheats (CLAUDE.md "Laptop"). `heavy.yml` runs all three parts on the pushed commit, so commit and push first:
+
+```sh
+gh workflow run heavy.yml --ref "$(git branch --show-current)"
+gh run list --workflow heavy.yml --limit 1        # its id, after a few seconds
+gh run watch ID --exit-status                     # about 20 minutes
+gh run view ID --log                              # or --log-failed
+```
+
+Fill in the report below from that log, and give the run's address. Jobs `race (on)` and `race (off)` are part 1, job `sim` is parts 2 and 3.
+
+**Here, only if the user asks.** Run the three parts in order. Keep going after a failure, so that the report is complete.
 
 ## 1. Race tests
 

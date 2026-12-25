@@ -1,0 +1,127 @@
+/* The tokens of DESIGN.md. No other file has a colour value: see theme.test.ts. */
+@import 'tailwindcss';
+
+@font-face {
+  font-family: 'Anek Latin';
+  src: url('./fonts/anek-latin.woff2') format('woff2');
+  font-weight: 400 800;
+  font-display: swap;
+}
+
+/* 231 KB, which a browser only loads for Hindi text. */
+@font-face {
+  font-family: 'Anek Devanagari';
+  src: url('./fonts/anek-devanagari.woff2') format('woff2');
+  font-weight: 400 800;
+  font-display: swap;
+  unicode-range: U+0900-097F, U+200C-200D, U+25CC;
+}
+
+/* static: the map's style reads the colours too, and Tailwind can't see that. */
+@theme static {
+  --color-*: initial;
+  --color-land: #cfe0b4;
+  --color-ink: #14301f;
+  --color-ink-soft: #2f4d37;
+  --color-white: #ffffff;
+  --color-tomato: #d92d14;
+  --color-tomato-dark: #7c1809;
+  --color-park: #bdd49c;
+  --color-road-small: #e2edcf;
+  --color-water: #a3cbd6;
+  --color-off: #9fb48b;
+  --color-ink-hover: #2c5a3d;
+  --color-hairline: #8fa67c;
+
+  --font-*: initial;
+  --font-sans: 'Anek Latin', 'Anek Devanagari', system-ui, sans-serif;
+
+  /* Sizes are rem, so that they follow the text size that somebody has set in their
+     browser. The names are the pixels at the usual 16. The largest also depend on the
+     width, or three digits would leave a narrow phone. */
+  --text-*: initial;
+  --text-12: 0.75rem;
+  --text-12--line-height: 1rem;
+  --text-14: 0.875rem;
+  --text-14--line-height: 1.125rem;
+  --text-15: 0.9375rem;
+  --text-15--line-height: 1.25rem;
+  --text-16: 1rem;
+  --text-16--line-height: 1.375rem;
+  --text-17: 1.0625rem;
+  --text-17--line-height: 1.5625rem;
+  --text-18: 1.125rem;
+  --text-18--line-height: 1.5625rem;
+  --text-19: 1.1875rem;
+  --text-19--line-height: 1.75rem;
+  --text-20: 1.25rem;
+  --text-20--line-height: 1.6875rem;
+  --text-22: 1.375rem;
+  --text-22--line-height: 1.625rem;
+  --text-25: 1.5625rem;
+  --text-25--line-height: 1.875rem;
+  --text-26: 1.625rem;
+  --text-26--line-height: 1.1;
+  --text-27: 1.6875rem;
+  --text-27--line-height: 2.3125rem;
+  --text-28: 1.75rem;
+  --text-28--line-height: 2rem;
+  --text-30: 1.875rem;
+  --text-30--line-height: 1.1;
+  --text-44: 2.75rem;
+  --text-44--line-height: 3.25rem;
+  --text-52: min(3.25rem, 14.4vw);
+  --text-52--line-height: 1;
+  --text-60: min(3.75rem, 15.4vw);
+  --text-60--line-height: 1;
+  --text-63: min(3.9375rem, 16.1vw);
+  --text-63--line-height: 0.9524;
+  --text-76: min(4.75rem, 19.4vw);
+  --text-76--line-height: 1;
+  --text-116: 7.25rem;
+  --text-116--line-height: 0.931;
+  --text-170: min(10.625rem, 43.5vw);
+  --text-170--line-height: 1;
+  --text-248: min(15.5rem, 63.5vw);
+  --text-248--line-height: 0.7258;
+  --text-300: 18.75rem;
+  --text-300--line-height: 0.7267;
+
+  --radius-*: initial;
+  --shadow-*: initial;
+  --breakpoint-*: initial;
+  --breakpoint-tab: 480px;
+  --breakpoint-desk: 1024px;
+}
+
+@layer base {
+  html {
+    background: var(--color-land);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-variant-numeric: lining-nums;
+    -webkit-text-size-adjust: 100%;
+  }
+  a:hover {
+    color: var(--color-ink-hover);
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-ink);
+    outline-offset: 3px;
+  }
+}
+
+/* Where the map fades into the ground: 64 px at the top and 52 at the bottom of a
+   phone, and the left 640 px of a desktop, of which 520 are flat. */
+@utility fade-top {
+  background: linear-gradient(var(--color-land) 8%, --alpha(var(--color-land) / 0%));
+}
+@utility fade-bottom {
+  background: linear-gradient(--alpha(var(--color-land) / 0%), var(--color-land) 62%);
+}
+@utility fade-left {
+  background: linear-gradient(90deg, var(--color-land) 81%, --alpha(var(--color-land) / 0%));
+}
+@utility fade-left-home {
+  background: linear-gradient(90deg, var(--color-land) 76%, --alpha(var(--color-land) / 0%));
+}

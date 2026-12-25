@@ -36,6 +36,9 @@ type payload struct {
 	OrderID uuid.UUID     `json:"order_id"`
 	Status  orders.Status `json:"status"`
 	orders.Live
+	RiderName   *string `json:"rider_name"`
+	StopsBefore *int    `json:"stops_before"`
+	orders.Steps
 }
 
 // stage is how far a client is. A snapshot must not be older than the client, so
@@ -65,6 +68,7 @@ type feed struct {
 	// Owned by run.
 	loaded bool
 	order  dbgen.Order
+	name   string // of the order's rider, who never changes
 	facts  facts
 	at     *riders.Position // the last one we know, also when Redis is down
 	shown  orders.Live      // what the clients saw last
@@ -170,6 +174,15 @@ func (f *feed) read(ctx context.Context) error {
 		f.hub.follow(f, *order.RiderID)
 		f.see(f.hub.positions(ctx, *order.RiderID)[*order.RiderID])
 	}
+	if f.name == "" && order.RiderID != nil {
+		names, err := dbgen.New(f.hub.pool).ListUserNames(ctx, []uuid.UUID{*order.RiderID})
+		if err != nil {
+			return fmt.Errorf("load the rider's name: %w", err)
+		}
+		for _, r := range names {
+			f.name = r.Name
+		}
+	}
 	before, first := f.order, !f.loaded
 	f.order, f.facts, f.loaded = order, known, true
 	if !first {
@@ -185,25 +198,19 @@ func (f *feed) read(ctx context.Context) error {
 // apart. Each is sent, in order, as the order was then.
 func (f *feed) announce(before dbgen.Order) {
 	assigned := before.RiderID != nil
-	then := f.order
 	assign := func(status orders.Status) {
 		if assigned || f.order.RiderID == nil {
 			return
 		}
 		assigned = true
-		then.Status, then.RiderID = string(status), f.order.RiderID
-		f.send(eventRider, then)
+		f.send(eventRider, orders.AsOf(f.order, status, true))
 	}
 	last := orders.Status(before.Status)
 	for _, step := range orders.StepsSince(last, f.order) {
 		if step == orders.PickedUp || step == orders.Cancelled {
 			assign(last) // it happened while the order was READY
 		}
-		then.Status, then.RiderID = string(step), nil
-		if assigned {
-			then.RiderID = f.order.RiderID
-		}
-		f.send(eventStatus, then)
+		f.send(eventStatus, orders.AsOf(f.order, step, assigned))
 		last = step
 	}
 	assign(last)
@@ -277,7 +284,14 @@ func (f *feed) view(order dbgen.Order) orders.Live {
 
 // encode writes an event once for all clients.
 func (f *feed) encode(kind string, order dbgen.Order) []byte {
-	data, err := json.Marshal(payload{Type: kind, OrderID: f.id, Status: orders.Status(order.Status), Live: f.view(order)})
+	out := payload{
+		Type: kind, OrderID: f.id, Status: orders.Status(order.Status), Live: f.view(order), Steps: orders.StepsOf(order),
+	}
+	out.StopsBefore = out.Live.StopsBefore
+	if order.RiderID != nil {
+		out.RiderName = &f.name
+	}
+	data, err := json.Marshal(out)
 	if err != nil {
 		// No value of ours can cause this. step recovers.
 		panic(fmt.Errorf("encode %s event: %w", kind, err))

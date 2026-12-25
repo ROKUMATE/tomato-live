@@ -31,6 +31,12 @@ type trackEvent struct {
 	name    string
 	Type    string `json:"type"`
 	OrderID string `json:"order_id"`
+
+	RiderName   *string    `json:"rider_name"`
+	StopsBefore *int       `json:"stops_before"`
+	PlacedAt    *time.Time `json:"placed_at"`
+	ReadyAt     *time.Time `json:"ready_at"`
+	PickedUpAt  *time.Time `json:"picked_up_at"`
 	live
 }
 

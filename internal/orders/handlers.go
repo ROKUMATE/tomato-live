@@ -32,6 +32,10 @@ type Config struct {
 	Changed func(ctx context.Context, order uuid.UUID)
 	// Live adds the rider and the ETA to GET /api/orders/{id}.
 	Live func(ctx context.Context, order dbgen.Order) (Live, error)
+	// StopsBefore counts what the riders deliver before each of these orders. Orders
+	// without a rider and finished ones are left out. The number of queries doesn't
+	// depend on how many orders there are.
+	StopsBefore func(ctx context.Context, list []dbgen.Order) (map[uuid.UUID]int, error)
 }
 
 // Service serves the order and restaurant endpoints.
@@ -55,24 +59,22 @@ func (s *Service) Routes(r chi.Router) {
 }
 
 type orderResponse struct {
-	ID            uuid.UUID       `json:"id"`
-	Status        string          `json:"status"`
-	Total         money.Money     `json:"total"`
-	PaymentStatus string          `json:"payment_status"`
-	CustomerID    uuid.UUID       `json:"customer_id"`
-	RestaurantID  uuid.UUID       `json:"restaurant_id"`
-	RiderID       *uuid.UUID      `json:"rider_id"`
-	BatchedWith   *uuid.UUID      `json:"batched_with"`
-	Items         json.RawMessage `json:"items"`
-	Pickup        geo.Point       `json:"pickup"`
-	Dropoff       geo.Point       `json:"dropoff"`
-	PlacedAt      time.Time       `json:"placed_at"`
-	AcceptedAt    *time.Time      `json:"accepted_at"`
-	ReadyAt       *time.Time      `json:"ready_at"`
-	PickedUpAt    *time.Time      `json:"picked_up_at"`
-	DeliveredAt   *time.Time      `json:"delivered_at"`
-	CancelledAt   *time.Time      `json:"cancelled_at"`
-	PromisedAt    *time.Time      `json:"promised_at"`
+	ID             uuid.UUID       `json:"id"`
+	Status         string          `json:"status"`
+	Total          money.Money     `json:"total"`
+	PaymentStatus  string          `json:"payment_status"`
+	CustomerID     uuid.UUID       `json:"customer_id"`
+	RestaurantID   uuid.UUID       `json:"restaurant_id"`
+	RestaurantName string          `json:"restaurant_name"`
+	RiderID        *uuid.UUID      `json:"rider_id"`
+	RiderName      *string         `json:"rider_name"`
+	BatchedWith    *uuid.UUID      `json:"batched_with"`
+	StopsBefore    *int            `json:"stops_before"`
+	Items          json.RawMessage `json:"items"`
+	Pickup         geo.Point       `json:"pickup"`
+	Dropoff        geo.Point       `json:"dropoff"`
+	PrepMinutes    *int32          `json:"prep_minutes"`
+	Steps
 }
 
 type liveOrderResponse struct {
@@ -80,15 +82,44 @@ type liveOrderResponse struct {
 	Live
 }
 
-func toResponse(o dbgen.Order) orderResponse {
-	return orderResponse{
+// toResponse needs the names of the order's restaurant and rider, from namesOf.
+func toResponse(o dbgen.Order, names map[uuid.UUID]string) orderResponse {
+	out := orderResponse{
 		ID: o.ID, Status: o.Status, Total: o.Total, PaymentStatus: o.PaymentStatus,
-		CustomerID: o.CustomerID, RestaurantID: o.RestaurantID, RiderID: o.RiderID, BatchedWith: o.BatchedWith, Items: o.Items,
-		Pickup:   geo.Point{Lat: o.PickupLat, Lng: o.PickupLng},
-		Dropoff:  geo.Point{Lat: o.DropLat, Lng: o.DropLng},
-		PlacedAt: o.PlacedAt, AcceptedAt: o.AcceptedAt, ReadyAt: o.ReadyAt,
-		PickedUpAt: o.PickedUpAt, DeliveredAt: o.DeliveredAt, CancelledAt: o.CancelledAt, PromisedAt: o.PromisedAt,
+		CustomerID: o.CustomerID, RestaurantID: o.RestaurantID, RestaurantName: names[o.RestaurantID],
+		RiderID: o.RiderID, BatchedWith: o.BatchedWith, Items: o.Items,
+		Pickup:      geo.Point{Lat: o.PickupLat, Lng: o.PickupLng},
+		Dropoff:     geo.Point{Lat: o.DropLat, Lng: o.DropLng},
+		PrepMinutes: o.PrepMinutes, Steps: StepsOf(o),
 	}
+	if o.RiderID != nil {
+		out.RiderName = new(names[*o.RiderID])
+	}
+	return out
+}
+
+// namesOf returns the names of the restaurants and riders of these orders, by id. It
+// is one query, however many there are.
+func namesOf(ctx context.Context, db dbgen.DBTX, list ...dbgen.Order) (map[uuid.UUID]string, error) {
+	if len(list) == 0 {
+		return nil, nil
+	}
+	ids := make([]uuid.UUID, 0, 2*len(list))
+	for _, o := range list {
+		ids = append(ids, o.RestaurantID)
+		if o.RiderID != nil {
+			ids = append(ids, *o.RiderID)
+		}
+	}
+	rows, err := dbgen.New(db).ListUserNames(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("load names: %w", err)
+	}
+	names := make(map[uuid.UUID]string, len(rows))
+	for _, r := range rows {
+		names[r.ID] = r.Name
+	}
+	return names, nil
 }
 
 // actorFrom returns the caller. These routes all sit behind Authenticate.
@@ -123,10 +154,16 @@ func (s *Service) handleCreate(w http.ResponseWriter, r *http.Request) {
 		respond.Error(ctx, w, err)
 		return
 	}
+	// Should one of these fail, the order is there already. Its key finds it again.
+	out, err := s.describe(ctx, order)
+	if err != nil {
+		respond.Error(ctx, w, err)
+		return
+	}
 	if replayed {
 		w.Header().Set("Idempotency-Replayed", "true")
 	}
-	respond.JSON(ctx, w, http.StatusCreated, toResponse(order))
+	respond.JSON(ctx, w, http.StatusCreated, out[0])
 }
 
 func (s *Service) handleGet(w http.ResponseWriter, r *http.Request) {
@@ -154,7 +191,34 @@ func (s *Service) handleGet(w http.ResponseWriter, r *http.Request) {
 		respond.Error(ctx, w, err)
 		return
 	}
-	respond.JSON(ctx, w, http.StatusOK, liveOrderResponse{toResponse(order), live})
+	names, err := namesOf(ctx, s.pool, order)
+	if err != nil {
+		respond.Error(ctx, w, err)
+		return
+	}
+	out := liveOrderResponse{toResponse(order, names), live}
+	out.orderResponse.StopsBefore = live.StopsBefore
+	respond.JSON(ctx, w, http.StatusOK, out)
+}
+
+// describe turns orders into responses, with a fixed number of queries.
+func (s *Service) describe(ctx context.Context, list ...dbgen.Order) ([]orderResponse, error) {
+	names, err := namesOf(ctx, s.pool, list...)
+	if err != nil {
+		return nil, err
+	}
+	stops, err := s.cfg.StopsBefore(ctx, list)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]orderResponse, len(list))
+	for i, o := range list {
+		out[i] = toResponse(o, names)
+		if n, ok := stops[o.ID]; ok {
+			out[i].StopsBefore = &n
+		}
+	}
+	return out, nil
 }
 
 type listResponse struct {
@@ -162,7 +226,27 @@ type listResponse struct {
 	NextCursor *string         `json:"next_cursor"`
 }
 
-// handleList returns the caller's own orders, and every order to an admin.
+// statusesOf reads ?status=, which holds one or more statuses with commas between
+// them. It returns nil when the client wants all.
+func statusesOf(r *http.Request) ([]string, error) {
+	var out []string
+	for name := range strings.SplitSeq(strings.Join(r.URL.Query()["status"], ","), ",") {
+		status := Status(strings.ToUpper(strings.TrimSpace(name)))
+		if status == "" {
+			continue
+		}
+		if !status.Valid() {
+			return nil, respond.Fields{
+				"status": "must be PLACED, ACCEPTED, READY, PICKED_UP, DELIVERED or CANCELLED, with commas between them",
+			}.Err()
+		}
+		out = append(out, string(status))
+	}
+	return out, nil
+}
+
+// handleList returns the caller's own orders, and every order to an admin. A viewer
+// sees those that no registered person has to do with.
 func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	want, err := page.Parse(r)
@@ -170,7 +254,12 @@ func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
 		respond.Error(ctx, w, err)
 		return
 	}
-	filter := dbgen.ListOrdersParams{BeforeAt: want.Before, BeforeID: want.BeforeID, MaxRows: want.MaxRows()}
+	statuses, err := statusesOf(r)
+	if err != nil {
+		respond.Error(ctx, w, err)
+		return
+	}
+	filter := dbgen.ListOrdersParams{Statuses: statuses, BeforeAt: want.Before, BeforeID: want.BeforeID, MaxRows: want.MaxRows()}
 	switch actor := actorFrom(r); actor.Role {
 	case auth.Customer:
 		filter.CustomerID = &actor.ID
@@ -179,6 +268,8 @@ func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
 	case auth.Rider:
 		filter.RiderID = &actor.ID
 	case auth.Admin:
+	case auth.Viewer:
+		filter.OnlyEval = true
 	default:
 		respond.Error(ctx, w, auth.ErrNotYours)
 		return
@@ -189,11 +280,12 @@ func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rows, next := page.Cut(want, rows, func(o dbgen.Order) (time.Time, uuid.UUID) { return o.PlacedAt, o.ID })
-	out := listResponse{Orders: make([]orderResponse, len(rows)), NextCursor: next}
-	for i, o := range rows {
-		out.Orders[i] = toResponse(o)
+	list, err := s.describe(ctx, rows...)
+	if err != nil {
+		respond.Error(ctx, w, err)
+		return
 	}
-	respond.JSON(ctx, w, http.StatusOK, out)
+	respond.JSON(ctx, w, http.StatusOK, listResponse{Orders: list, NextCursor: next})
 }
 
 type statusRequest struct {
@@ -220,9 +312,15 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var change Change
+	var names map[uuid.UUID]string
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		var err error
-		change, err = Transition(ctx, tx, id, to, actorFrom(r))
+		if change, err = Transition(ctx, tx, id, to, actorFrom(r)); err != nil {
+			return err
+		}
+		// In here, so that a failure takes the change back. After the commit we would
+		// answer with an error for a change that was made.
+		names, err = namesOf(ctx, tx, change.Order)
 		return err
 	})
 	if err != nil {
@@ -236,7 +334,13 @@ func (s *Service) handleStatus(w http.ResponseWriter, r *http.Request) {
 	if change.Revoked != nil {
 		LogOffer(ctx, slog.Default(), change.Order, *change.Revoked)
 	}
-	respond.JSON(ctx, w, http.StatusOK, toResponse(change.Order))
+	out := toResponse(change.Order, names)
+	if stops, err := s.cfg.StopsBefore(ctx, []dbgen.Order{change.Order}); err != nil {
+		slog.WarnContext(ctx, "could not count the stops before an order", "order_id", id, "error", err)
+	} else if n, ok := stops[id]; ok {
+		out.StopsBefore = &n
+	}
+	respond.JSON(ctx, w, http.StatusOK, out)
 }
 
 type restaurantResponse struct {

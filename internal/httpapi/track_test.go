@@ -64,7 +64,11 @@ type trackEvent struct {
 	Type    string    `json:"type"`
 	OrderID uuid.UUID `json:"order_id"`
 	Status  string    `json:"status"`
+
+	RiderName   *string `json:"rider_name"`
+	StopsBefore *int    `json:"stops_before"`
 	live
+	steps
 }
 
 // stream is one follower. events is closed when the server ends the stream.
@@ -576,7 +580,7 @@ func TestQueryTokenWorksNowhereElse(t *testing.T) {
 	a := newAPI(t)
 	admin := a.token(t, uuid.New(), auth.Admin)
 	open := []string{
-		"POST /api/auth/register", "POST /api/auth/login", "POST /api/payments/webhook", "POST /api/eval/actors",
+		"POST /api/auth/register", "POST /api/auth/login", "POST /api/payments/webhook", "POST /api/eval/actors", "POST /api/eval/viewer",
 		"GET /healthz", "GET /readyz",
 	}
 	checked := 0

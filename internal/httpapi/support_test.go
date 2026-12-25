@@ -140,6 +140,11 @@ type answer struct {
 		PromisedAt  *time.Time `json:"promised_at"`
 		Late        bool       `json:"late"`
 		DelayReason *string    `json:"delay_reason"`
+
+		DelayReasons []struct {
+			Reason  string `json:"reason"`
+			Minutes int    `json:"minutes"`
+		} `json:"delay_reasons"`
 	} `json:"facts"`
 	ToolCalls []string `json:"tool_calls"`
 	Source    string   `json:"source"`

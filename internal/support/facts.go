@@ -25,12 +25,21 @@ type facts struct {
 	// DelayReason is null when there is no order, and when it was cancelled before it
 	// could be late.
 	DelayReason *Reason `json:"delay_reason"`
+	// DelayReasons is what every reason cost, also those that a promise made up for.
+	DelayReasons []reasonCost `json:"delay_reasons"`
 
 	order  dbgen.Order
 	events []dbgen.OrderEvent
 	live   orders.Live
 	report Report
 	at     time.Time
+}
+
+// reasonCost is a Cause as a customer sees it. The evidence is for ops: it tells how
+// riders answered.
+type reasonCost struct {
+	Reason  Reason `json:"reason"`
+	Minutes int    `json:"minutes"`
 }
 
 // load reads an order for a caller. Whoever may not see it gets the same 404 as for
@@ -110,6 +119,10 @@ func (s *Service) classify(ctx context.Context, read func(*dbgen.Queries) ([]dbg
 		f.Late = f.report.Late
 		if f.report.Main != "" {
 			f.DelayReason = &f.report.Main
+		}
+		f.DelayReasons = make([]reasonCost, len(f.report.Causes))
+		for j, c := range f.report.Causes {
+			f.DelayReasons[j] = reasonCost{c.Reason, c.Minutes}
 		}
 		out[i] = f
 	}

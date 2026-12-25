@@ -44,3 +44,19 @@ ON CONFLICT (email) DO UPDATE
     SET name = EXCLUDED.name, password_hash = EXCLUDED.password_hash
     WHERE users.role = 'admin'
 RETURNING *;
+
+-- name: ListUserNames :many
+SELECT id, name FROM users WHERE id = ANY (@ids::uuid[]);
+
+-- ListOpsRiders returns the riders of online, and everybody who still has an order to
+-- deliver. Whoever carries something comes first, so a cut never hides an order.
+-- name: ListOpsRiders :many
+SELECT r.id, u.name, r.capacity, r.load
+FROM riders r
+JOIN users u ON u.id = r.id
+WHERE r.id IN (SELECT unnest(@online::uuid[])
+               UNION
+               SELECT o.rider_id FROM orders o WHERE o.status IN ('READY', 'PICKED_UP') AND o.rider_id IS NOT NULL)
+  AND (NOT @only_eval::bool OR u.eval_batch IS NOT NULL)
+ORDER BY r.load = 0, r.id
+LIMIT @max_rows;

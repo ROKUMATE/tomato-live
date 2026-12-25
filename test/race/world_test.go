@@ -133,7 +133,7 @@ func newWorld(t *testing.T, o options) *world {
 		hub := track.NewHub(pool, store, clock.System)
 		w.apps[i] = app{dispatcher: d, store: store, pool: pool, meter: meter, router: httpapi.NewRouter(httpapi.Deps{
 			Auth:     auth.NewService(pool, w.tokens),
-			Orders:   orders.NewService(pool, orders.Config{EvalMode: true, Nudge: d.Nudge, Changed: store.OrderChanged, Live: hub.Live}),
+			Orders:   orders.NewService(pool, orders.Config{EvalMode: true, Nudge: d.Nudge, Changed: store.OrderChanged, Live: hub.Live, StopsBefore: hub.StopsBefore}),
 			Payments: payments.NewService(pool, payments.Config{Secret: secret, Changed: store.OrderChanged}, clock.System),
 			Riders:   riders.NewService(pool, store, d.Nudge),
 			Track:    hub,

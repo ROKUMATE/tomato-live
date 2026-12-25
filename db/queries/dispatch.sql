@@ -110,9 +110,10 @@ WHERE NOT EXISTS (
 
 -- name: ListRiderOffers :many
 SELECT f.id, f.order_id, f.expires_at, f.distance_m, f.batched_with, f.surge, f.surge_ratio,
-       o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng
+       o.pickup_lat, o.pickup_lng, o.drop_lat, o.drop_lng, restaurant.name AS restaurant_name
 FROM offers f
 JOIN orders o ON o.id = f.order_id
+JOIN users restaurant ON restaurant.id = o.restaurant_id
 WHERE f.rider_id = @rider_id AND f.status = 'PENDING' AND f.expires_at > clock_timestamp()
 ORDER BY f.created_at, f.id;
 
@@ -127,5 +128,5 @@ WHERE id = @id AND rider_id = @rider_id AND status = 'PENDING' AND expires_at > 
 RETURNING *;
 
 -- name: AssignRider :execrows
-UPDATE orders SET rider_id = @rider_id, batched_with = @batched_with
+UPDATE orders SET rider_id = @rider_id, batched_with = @batched_with, rider_assigned_at = @rider_assigned_at
 WHERE id = @id AND status = 'READY' AND rider_id IS NULL;

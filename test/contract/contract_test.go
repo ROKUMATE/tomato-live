@@ -54,6 +54,8 @@ func TestBrief(t *testing.T) {
 	t.Run("Bonus_rate_limit", rateLimit)
 	t.Run("Bonus_batching", batching)
 	t.Run("Bonus_surge", surge)
+	t.Run("Pages_order_fields", orderFields)
+	t.Run("Pages_viewer", viewers)
 	t.Run("Docs", docs)
 	t.Run("Hook_eval_actors", evalActors)
 	t.Run("Hook_rider_offers", riderOffers)

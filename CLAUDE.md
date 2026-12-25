@@ -22,10 +22,24 @@ Backend for a food-delivery dispatcher, in Go. One binary; Postgres holds the tr
 | `make build` | `bin/tomato` and `bin/sim` |
 | `make prod` | The production stack here, at `https://localhost` with Caddy's own certificate. `make prod-down` deletes it with its data |
 | `make shellcheck` | All scripts |
+| `make web` | Build the pages into `web/dist` (Node). `make build` without it gives a server without pages |
+| `make web-dev` | The pages with reloading, using the API of `BASE_URL` |
+| `make web-test` | Types, lint and unit tests of the pages |
+| `make web-e2e` | Playwright against `BASE_URL`; one file with `ARGS=home.spec.ts`. `SHOTS=folder TILES=live … ARGS=shots.spec.ts` takes the pictures |
+| `make web-generate` | The pages' types from `openapi.yaml`. Run it after every change there; CI checks with `web-generate-check` |
 | `test/deploy/run.sh` | The deploy scripts against a container that stands in for the server |
 
 Also: `make generate` (sqlc), `make down`, `make logs`.
 Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` together to run the tests without Docker.
+
+## Laptop
+
+The laptop overheats at full load, so the heavy checks run on GitHub.
+
+- Here, run only the tests of what changed: `go test -race ./changed/package -run Name`, `make web-test`, or one Playwright file (`make web-e2e ARGS=home.spec.ts`). Also `make lint`.
+- Never here, unless the user asks: `make test`, `make race`, `make contract`, `make sim`, `make prod`, `test/deploy/run.sh`, or all of `make web-e2e`. CI runs them (`.github/workflows/ci.yml`). The race suite 20 times and the big simulation are in `heavy.yml`, started by hand: `gh workflow run heavy.yml --ref BRANCH`.
+- One heavy command at a time. Run `make down` when the server isn't needed.
+- Collect fixes and push once, not after each fix.
 
 ## Hard rules
 
@@ -41,6 +55,7 @@ Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` together to run the tests without D
 - The caller's id and role come from the JWT (`auth.PrincipalFrom`), never from a body, query or model output.
 - No secrets in git. New config goes in `internal/platform/config` and `.env.example`.
 - SQL lives in `db/queries` and goes through sqlc. Commit the generated code; never edit it by hand.
+- `web/DESIGN.md` decides how pages look. No raw colours in components, only the names in `web/src/theme.css`. No token in a URL.
 - Migrations are append-only once merged: add a new file, don't edit an old one.
 
 ## Git
@@ -50,7 +65,7 @@ Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` together to run the tests without D
 
 ## Done means
 
-- Tests written, and passing with `-race`.
+- Tests written, and passing with `-race` in CI.
 - `internal/httpapi/openapi.yaml` updated (a test fails if a route is missing).
 - `CONTEXT.md` rewritten to match reality.
 - Committed with conventional commit messages, and the branch pushed.
@@ -62,11 +77,11 @@ Every step ends with a STEP REPORT printed in the chat:
 1. Repo URL, branch, commit SHA.
 2. CI run URL and result.
 3. Each requirement, with the test that proves it.
-4. The real last 30 lines of `make test` and of `make lint`.
+4. The real last 30 lines of `make test` and of `make lint`, taken from the CI logs (jobs `test` and `lint`), saying so.
 5. Anything skipped or different from `ARCHITECTURE.md`, and why.
 6. Known problems.
 
-Never write "passing" for something you did not run.
+Never write "passing" for something that did not run, here or in CI.
 
 ## Finishing a step
 
