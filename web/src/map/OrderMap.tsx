@@ -94,7 +94,7 @@ export function OrderMap({ order, mark, seen, trail, visible, onTiles }: Props) 
           <div className="group-data-[near=door]:hidden desk:scale-110"><Door delivered={order.status === 'DELIVERED'} /></div>
           <div className="not-group-data-[near=door]:hidden"><DoorFrame /></div>
         </Placed>
-        <Placed of={rider}>
+        <Placed of={rider} name="rider">
           <div className="not-group-data-near:desk:scale-110"><Disc kind={mark ?? 'old'} /></div>
         </Placed>
         <div ref={arrow} data-arrow className={PIN}>
@@ -122,10 +122,10 @@ export function OrderMap({ order, mark, seen, trail, visible, onTiles }: Props) 
   )
 }
 
-function Placed({ of, children }: { of: RefObject<HTMLDivElement | null>; children: ReactNode }) {
+function Placed({ of, name, children }: { of: RefObject<HTMLDivElement | null>; name?: string; children: ReactNode }) {
   return (
     <div ref={of} className={PIN}>
-      <div className="absolute -top-[22px] -left-[22px] size-11">{children}</div>
+      <div data-pin={name} className="absolute -top-[22px] -left-[22px] size-11">{children}</div>
     </div>
   )
 }

@@ -19,7 +19,13 @@ export const eventOf = (o: Order, type: TrackEvent['type'] = 'snapshot'): TrackE
 
 const EMPTY_TILES = { tilejson: '3.0.0', tiles: ['https://tiles.openfreemap.org/stub/{z}/{x}/{y}.pbf'], minzoom: 0, maxzoom: 14, vector_layers: [] }
 
-/** live: the real ones. stub: tiles without anything in them. none: nobody answers. */
+// A vector tile by hand: one layer "water" with one square in a corner.
+const LAKE = Buffer.from([
+  0x1a, 0x20, 0x78, 0x02, 0x0a, 0x05, 0x77, 0x61, 0x74, 0x65, 0x72, 0x28, 0x80, 0x20, 0x12, 0x12, 0x18, 0x03, 0x22, 0x0e,
+  0x09, 0x00, 0x00, 0x1a, 0x80, 0x10, 0x00, 0x00, 0x80, 0x10, 0xff, 0x0f, 0x00, 0x0f,
+])
+
+/** live: the real ones. stub: tiles with one lake. none: nobody answers. */
 export type TileMode = 'live' | 'stub' | 'none'
 export const tileMode = (): TileMode => (process.env['TILES'] === 'live' ? 'live' : 'stub')
 
@@ -31,7 +37,7 @@ export async function tiles(page: Page, mode: TileMode): Promise<void> {
     const cors = { 'Access-Control-Allow-Origin': '*' }
     return route.request().url().endsWith('/planet')
       ? route.fulfill({ json: EMPTY_TILES, headers: cors })
-      : route.fulfill({ body: Buffer.alloc(0), contentType: 'application/x-protobuf', headers: cors })
+      : route.fulfill({ body: LAKE, contentType: 'application/x-protobuf', headers: cors })
   })
 }
 

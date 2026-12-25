@@ -90,6 +90,7 @@
   --radius-*: initial;
   --shadow-*: initial;
   --breakpoint-*: initial;
+  --breakpoint-tab: 480px;
   --breakpoint-desk: 1024px;
 }
 

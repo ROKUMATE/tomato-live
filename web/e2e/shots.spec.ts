@@ -1,5 +1,5 @@
-import { test } from '@playwright/test'
-import { open } from './fake'
+import { type Route, test } from '@playwright/test'
+import { failure, open } from './fake'
 import { settled } from './look'
 import { states } from './states'
 
@@ -21,6 +21,28 @@ for (const [width, height] of [[390, 844], [1440, 900]] as const) {
       if (width < 1024) await page.setViewportSize({ width, height: await page.evaluate(() => document.documentElement.scrollHeight) })
       await page.waitForTimeout(1200)
       await page.screenshot({ path: `${folder}/tracking-${state.name}-${width}.png` })
+    })
+  }
+}
+
+const home: [string, ((r: Route) => Promise<void>) | null][] = [
+  ['ready', null],
+  ['starting', () => new Promise(() => undefined)],
+  ['off', (r) => r.fulfill(failure(404, 'NOT_FOUND'))],
+  ['failed', (r) => r.fulfill(failure(503, 'LOCATION_STORE_UNAVAILABLE'))],
+]
+
+for (const [width, height] of [[390, 846], [1440, 900]] as const) {
+  for (const [name, answer] of home) {
+    test(`home ${name} at ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height })
+      if (answer) await page.route('**/api/eval/actors', answer)
+      await page.goto('/')
+      if (answer) await page.getByRole('button').click()
+      await page.mouse.move(0, 0)
+      await settled(page)
+      await page.waitForTimeout(500)
+      await page.screenshot({ path: `${folder}/home-${name}-${width}.png` })
     })
   }
 }

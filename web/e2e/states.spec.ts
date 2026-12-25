@@ -14,7 +14,7 @@ for (const state of states) {
     await state.then?.(page)
     await expect(page.getByRole('heading', { level: 1, name: state.heading, exact: true })).toBeVisible()
     for (const text of state.says) await expect(page.getByText(text).first()).toBeAttached()
-    if (state.name === 'arrow') await expect(page.locator('section[aria-label=Map] [data-arrow]')).toBeVisible()
+    if (state.name === 'arrow') await expect(page.locator('section[aria-label=Map] [data-arrow] svg')).toBeVisible()
     for (const width of WIDTHS) {
       await page.setViewportSize({ width, height: width < 1024 ? 844 : 900 })
       await noSidewaysScroll(page)
