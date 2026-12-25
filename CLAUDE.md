@@ -22,6 +22,11 @@ Backend for a food-delivery dispatcher, in Go. One binary; Postgres holds the tr
 | `make build` | `bin/tomato` and `bin/sim` |
 | `make prod` | The production stack here, at `https://localhost` with Caddy's own certificate. `make prod-down` deletes it with its data |
 | `make shellcheck` | All scripts |
+| `make web` | Build the pages into `web/dist` (Node). `make build` without it gives a server without pages |
+| `make web-dev` | The pages with reloading, using the API of `BASE_URL` |
+| `make web-test` | Types, lint and unit tests of the pages |
+| `make web-e2e` | Playwright against `BASE_URL`; one file with `ARGS=home.spec.ts`. `SHOTS=folder TILES=live … ARGS=shots.spec.ts` takes the pictures |
+| `make web-generate` | The pages' types from `openapi.yaml`. Run it after every change there; CI checks with `web-generate-check` |
 | `test/deploy/run.sh` | The deploy scripts against a container that stands in for the server |
 
 Also: `make generate` (sqlc), `make down`, `make logs`.
@@ -41,6 +46,7 @@ Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` together to run the tests without D
 - The caller's id and role come from the JWT (`auth.PrincipalFrom`), never from a body, query or model output.
 - No secrets in git. New config goes in `internal/platform/config` and `.env.example`.
 - SQL lives in `db/queries` and goes through sqlc. Commit the generated code; never edit it by hand.
+- `web/DESIGN.md` decides how pages look. No raw colours in components, only the names in `web/src/theme.css`. No token in a URL.
 - Migrations are append-only once merged: add a new file, don't edit an old one.
 
 ## Git

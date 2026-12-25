@@ -55,13 +55,20 @@ export function OrderMap({ order, mark, seen, trail, visible, onTiles }: Props) 
 
   useEffect(() => {
     let gone = false
-    import('./engine').then((module) => {
-      if (!gone) start(module)
-    }).catch(() => {
-      if (!gone) failed() // no WebGL, or the file didn't load
-    })
+    const load = () => {
+      import('./engine').then((module) => {
+        if (!gone) start(module)
+      }).catch(() => {
+        if (!gone) failed() // no WebGL, or the file didn't load
+      })
+    }
+    // Once the text is painted: a frame, and then the first task after it.
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const frame = requestAnimationFrame(() => (timer = setTimeout(load)))
     return () => {
       gone = true
+      cancelAnimationFrame(frame)
+      clearTimeout(timer)
       engine.current?.destroy()
       engine.current = null
     }

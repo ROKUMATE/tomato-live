@@ -4,7 +4,7 @@ import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url'
 import type { Point } from '../api/types'
 import { between, distance } from '../lib/geo'
 import { DESKTOP, frame, MAX_ZOOM, MIN_ZOOM, nudge, padding } from './camera'
-import { arrowAt, AT_DOOR, AT_RESTAURANT, type Box, far, type Pin, placePlates, places, type Spot } from './place'
+import { arrowAt, AT_DOOR, AT_RESTAURANT, type Box, far, type Pin, placePlates, places, type Size, type Spot } from './place'
 import { BLOCK_SIZES, blockImage, blockImages, mapStyle, TILES } from './style'
 import { GAP, lines, type Seen } from './trail'
 
@@ -61,6 +61,8 @@ export class Engine {
   private readonly still = matchMedia('(prefers-reduced-motion: reduce)')
   private readonly sizes: ResizeObserver
   private scene: Scene
+  private size: Size = { w: 0, h: 0 }
+  private plates: { door: Size; rider: Size; restaurant: Size } = { door: this.size, rider: this.size, restaurant: this.size }
   /** The trail as it is drawn: like the scene's, but it ends where the disc is. */
   private drawn: Seen[] = []
   private at: Point | null = null
@@ -92,6 +94,7 @@ export class Engine {
     this.drawn = scene.trail
     this.at = scene.trail.at(-1) ?? null
     host.dataset['ready'] = '' // from here on the plates have a size
+    this.measure()
     this.fit(false)
     this.settle()
 
@@ -102,6 +105,7 @@ export class Engine {
     this.map.on('moveend', () => this.settle())
     this.map.on('load', () => this.block())
     this.map.on('resize', () => {
+      this.measure()
       this.fit(false)
       this.settle()
     })
@@ -113,7 +117,11 @@ export class Engine {
     this.tilesTimer = setTimeout(this.tilesLate, TILES_WAIT)
 
     // A name that arrives late, or "seen 10 s ago", changes how wide a plate is.
-    this.sizes = new ResizeObserver(() => (this.glide ? this.draw() : this.settle()))
+    this.sizes = new ResizeObserver(() => {
+      this.measure()
+      if (this.glide) this.draw()
+      else this.settle()
+    })
     for (const plate of [parts.doorPlate, parts.riderPlate, parts.restaurantPlate]) this.sizes.observe(plate)
   }
 
@@ -179,8 +187,12 @@ export class Engine {
     this.tick = requestAnimationFrame(this.step)
   }
 
-  private get size() {
-    return { w: this.host.clientWidth, h: this.host.clientHeight }
+  /** Asks the layout. A glide must not do that 60 times a second. */
+  private measure(): void {
+    const { host, parts } = this
+    const box = (el: HTMLElement) => ({ w: el.offsetWidth, h: el.offsetHeight })
+    this.size = { w: host.clientWidth, h: host.clientHeight }
+    this.plates = { door: box(parts.doorPlate), rider: box(parts.riderPlate), restaurant: box(parts.restaurantPlate) }
   }
 
   // By the window and not by the map: the layouts change with it too.
@@ -191,7 +203,7 @@ export class Engine {
   /** The camera that shows everybody. A rider who is too far away for zoom 11 gets an
    *  arrow, and the camera stays with the other two. */
   private fit(animate: boolean): void {
-    if (this.host.clientWidth === 0) return // hidden
+    if (this.size.w === 0) return // hidden
     const { door, restaurant, trail } = this.scene
     const rider = trail.at(-1)
     const camera = (points: Point[], maxZoom = MAX_ZOOM) => {
@@ -217,18 +229,18 @@ export class Engine {
   /** The pins as they are drawn. disc is where the rider's is, or will be. */
   private pins(disc: Spot | null): { door: Pin; rider: Pin | null; restaurant: Pin } {
     const { door, restaurant } = this.scene
-    const box = (el: HTMLElement) => ({ w: el.offsetWidth, h: el.offsetHeight })
+    const { plates } = this
     const big = this.desktop ? 1.1 : 1
     const atDoor = this.near === 'door'
     const atRestaurant = this.near === 'restaurant'
-    const doorPin: Pin = { at: this.map.project(door), half: atDoor ? 31 : 20 * big, reach: atDoor ? 36 : 27, plate: box(this.parts.doorPlate) }
+    const doorPin: Pin = { at: this.map.project(door), half: atDoor ? 31 : 20 * big, reach: atDoor ? 36 : 27, plate: plates.door }
     const ring: Pin = {
-      at: this.map.project(restaurant), half: atRestaurant ? 28 : 15 * big, reach: atRestaurant ? 36 : 21, plate: box(this.parts.restaurantPlate),
+      at: this.map.project(restaurant), half: atRestaurant ? 28 : 15 * big, reach: atRestaurant ? 36 : 21, plate: plates.restaurant,
     }
     if (!disc) return { door: doorPin, rider: null, restaurant: ring }
     const inFrame = atDoor ? doorPin : atRestaurant ? ring : null
     const rider: Pin = {
-      at: inFrame?.at ?? disc, half: inFrame ? inFrame.half : 20.5 * big, reach: inFrame ? 36 : 28, plate: box(this.parts.riderPlate),
+      at: inFrame?.at ?? disc, half: inFrame ? inFrame.half : 20.5 * big, reach: inFrame ? 36 : 28, plate: plates.rider,
     }
     return { door: doorPin, rider, restaurant: ring }
   }
@@ -315,7 +327,7 @@ export class Engine {
   /** Tells the names on the map where our own things are. */
   private block(): void {
     const source = this.map.getSource('blocks')
-    if (!source || this.host.clientWidth === 0) return
+    if (!source || this.size.w === 0) return
     const { w, h } = this.size
     const pins = this.pins(this.at && this.map.project(this.at))
     const boxes: Box[] = this.desktop ? [{ x: 0, y: 0, w: 640, h }] : [{ x: 0, y: 0, w, h: 64 }, { x: 0, y: h - 52, w, h: 52 }]

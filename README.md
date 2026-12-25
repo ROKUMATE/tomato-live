@@ -2,7 +2,7 @@
 
 Backend that assigns food orders to the nearest free rider and streams the delivery live. Go, PostgreSQL 16, Redis 7.
 
-Everything that the brief requires works: accounts, orders, payments, rider locations, dispatch, live tracking and support. So do three [bonus features](#bonus-features): rate limits, batching and surge. There is no frontend yet. See [CONTEXT.md](CONTEXT.md).
+Everything that the brief requires works: accounts, orders, payments, rider locations, dispatch, live tracking and support. So do three [bonus features](#bonus-features): rate limits, batching and surge. The customer's tracking page and a home page with a live demo are there; the pages for riders, restaurants and ops are not. See [CONTEXT.md](CONTEXT.md).
 
 ## Run it
 
@@ -12,7 +12,7 @@ Needs Docker with Compose, and `make`.
 make dev
 ```
 
-This creates `.env` with random secrets, then starts the API on <http://localhost:8080>, with its docs at <http://localhost:8080/docs>. If port 8080 is taken: `APP_PORT=18080 make dev`. Stop it with `make down`.
+This creates `.env` with random secrets, then starts everything on <http://localhost:8080>. Press **Start live demo** there to follow one order from payment to delivery in two minutes. The API's docs are at <http://localhost:8080/docs>. If port 8080 is taken: `APP_PORT=18080 make dev`. Stop it with `make down`.
 
 ## Try it
 
@@ -44,7 +44,7 @@ event: location
 data: {"type":"location","order_id":"…","status":"PICKED_UP","rider":{"id":"…","lat":12.97,"lng":77.59,"updated_at":"…","stale":false},"eta_seconds":540,"eta_at":"…"}
 ```
 
-In a browser, where `EventSource` can't send headers, put the token in the URL. Only this route accepts it there:
+In a browser, `fetch` can read the stream with the same header, as our own page does (`web/src/api/stream.ts`). `EventSource` can't send headers, so for it this one route also accepts the token in the URL:
 
 ```js
 const events = new EventSource(`/api/orders/${id}/track?access_token=${token}`)
@@ -128,13 +128,14 @@ scripts/verify-live.sh https://api.example.com         # checks it from outside
 
 ## Work on it
 
-Needs Go; the right version downloads itself.
+Needs Go; the right version downloads itself. The pages need Node 22.12 or newer. Without Node everything else still builds, and the server has no pages.
 
 ```sh
 make test    # real Postgres and Redis in containers, with the race detector
 make race    # dispatch against its races, 20 times (FLAGS=off: without the bonus features)
 make lint
 make contract BASE_URL=http://localhost:8080   # what the brief asks for, against a running server
+make web     # the pages, for the next make build; make web-dev reloads while you edit
 make help    # everything else
 ```
 
@@ -142,4 +143,5 @@ To test without Docker, set `TEST_DATABASE_URL` (a user who may create databases
 
 - [docs/BRIEF.md](docs/BRIEF.md): what was asked for
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it is designed, and why
+- [web/DESIGN.md](web/DESIGN.md): how the pages look, and why
 - [docs/DEPLOY.md](docs/DEPLOY.md): how it is deployed

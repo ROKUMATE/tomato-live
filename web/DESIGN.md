@@ -1,6 +1,6 @@
 # Tomato Live: design
 
-The design of the frontend. No screen is built yet.
+The design of the frontend. Tracking, home and a small sign-in page are built; rider, restaurant, ops and demo are not. What came out differently is in [What differs from the canvas](#what-differs-from-the-canvas). Pictures of every state: `web/screenshots`.
 
 Canvas: https://claude.ai/artifact/6bsVCjBdrxZcE2ELAPiPxB (private to its owner until they share it). Page "By place" has 52 artboards, page "Earlier directions" the three first ones.
 
@@ -87,7 +87,7 @@ Checked in the font files:
 | 200 / 150 | 700 | seconds left of an offer |
 | 160 / 118 | 700 | the number of a column in the demo |
 | 128 | 700 | minutes of the order that has waited longest, on the board |
-| 116 and 63 | 800 | headline of the home page, 1440 and 390 px |
+| 116 and 63 | 700 | headline of the home page, 1440 and 390 px |
 | 76, 60, 52, 48 | 700 | a word in place of the number: "Delivered", "You are offline" |
 | 44 | 700 | "min" next to the number |
 | 24–30 | 700 | the line under the number, section titles, order codes |
@@ -223,7 +223,7 @@ If the style or the tiles don't load within 5 s, or WebGL is missing, the map's 
 | **Reason bar** | count and bar; no bar at 0 |
 | **Loading block** | flat `park`, no shimmer, in the shape of what will come |
 
-Only described here, not drawn on the canvas: support's loading, error and limit states, the last seconds and the busy state of an offer, a trail with a gap, the arrow at the map's edge, and the cut in the ruler.
+Only described here, not drawn on the canvas: support's loading, error and limit states, the last seconds and the busy state of an offer, a trail with a gap, the arrow at the map's edge, and the cut in the ruler. All but the offer's are built; see `tracking-why-loading`, `-why-failed`, `-why-limit`, `-trail-gap` and `-arrow` in `web/screenshots`.
 
 **The time ruler** answers "Why is it late?" together with support's text. It stands upright, 240 px high, and its scale adapts to the time between "Accepted" and "Expected".
 
@@ -248,17 +248,18 @@ Only described here, not drawn on the canvas: support's loading, error and limit
 | Waiting for a rider (`TrackNoRider`) | READY, `rider` null | "Looking for a rider", ready since |
 | On the way, on time (`OnTime`) | PICKED_UP, `eta_at` ≤ `promised_at` | |
 | Late (`Main`, `Why`, `WhyHindi`) | `eta_at` > `promised_at` | promise line, "Why is it late?" |
-| Two orders on one trip (`TrackTwoOrders`) | `batched_with` set | "Has one other order from the same restaurant and drops it before yours" |
+| Two orders on one trip (`TrackTwoOrders`) | `stops_before` over 0 | "Has one other order from the same restaurant and drops it before yours". Without `batched_with`, "from the same restaurant" is left out |
+| Rider on the way to the restaurant (not drawn) | READY, `rider` set | "On the way to the restaurant since 8:30 pm" |
+| Paid, not accepted (not drawn) | PLACED, `payment_status` PAID. Only with `AUTO_ACCEPT_ON_PAYMENT=false` | words, "Waiting for the restaurant" |
 | Rider signal lost (`SignalLost`) | `rider.stale` | white disc, "was here 2 min ago", "about" |
 | Connection lost (`ConnectionLost`) | stream down for 10 s, or `navigator.onLine` false | banner, last update, white disc, support button off |
-| Delivered (`TrackDelivered`) | DELIVERED | word, real time against the promise, no rider on the map |
+| Delivered (`TrackDelivered`) | DELIVERED | word, real time against the promise, no rider on the map. On time (not drawn): "On time, promised by 8:43 pm", and no question |
 | Cancelled (`Cancelled`) | CANCELLED | word, time, no map. `REFUND_DUE`: "You had already paid ₹770 for it", and no word about a refund |
 | No map, loading, no such order, our error | | `NoTiles`, `TrackLoading`, `NotFound` (403 and 404 alike), `TrackFailed` (with `request_id`) |
 
 - **Reads** `GET /api/orders/{id}`: `status`, `payment_status`, `total`, `items[].name/quantity/price`, `pickup`, `dropoff`, `placed_at` … `cancelled_at`, `promised_at`, `batched_with`, `restaurant_id`, `rider`, `eta_seconds`, `eta_at`.
-- **Follows** `GET /api/orders/{id}/track?access_token=…`: `type`, `status`, `rider.lat/lng/updated_at/stale`, `eta_seconds`, `eta_at`. An event has no step times, so a `status` event is followed by one `GET /api/orders/{id}`. Close the `EventSource` at DELIVERED and CANCELLED.
+- **Follows** `GET /api/orders/{id}/track` with `fetch` and the `Authorization` header, not with `EventSource`, so no token is in an address. Events carry names, step times and `stops_before`. After a `status` or `rider_assigned` event the order is read once more, for `payment_status` and `batched_with`. A broken stream starts again after 1 to 30 s, and the page stops following at DELIVERED and CANCELLED.
 - **Asks** `POST /api/support/ask` with the order and "Why is it late?": `answer`, `facts.delay_reason`, `facts.late`, `facts.eta_seconds`. The answer is dated ("Asked at 8:40 pm"), since the number above goes on. At most 20 a minute.
-- **Reads** `GET /api/restaurants`: `name`, `prep_minutes`.
 - **Pays** `POST /api/payments/mock/pay`, 404 when the server has no mock payments; then hide the button.
 
 The number is `eta_seconds` rounded up to minutes, at least 1 until delivery. Minutes late are `eta_at` − `promised_at`, rounded up; under 1 minute counts as on time.
@@ -270,6 +271,11 @@ The number is `eta_seconds` rounded up to minutes, at least 1 until delivery. Mi
 States, drawn at 390 px and the same at 1440: ready, starting (`HomeStarting`), the demo is switched off (`HomeOff`, the 404 of eval actors), start failed (`HomeFailed`, with the message for the error code).
 
 - `POST /api/eval/actors`: ids and tokens of the demo's accounts.
+- **Until `/demo` is built**, the button opens tracking for one order, and `web/src/demo/script.ts` plays the restaurant and the riders in the same tab: about 2 minutes from payment to delivery. So for now it doesn't sign in as ops, although the text under the button says so.
+
+### Sign in, `/login`
+
+Not on the canvas. For registered accounts, made of the parts above: a 52 px word, two square fields with a 2 px ink line, one ink button. It returns to the page that asked for it.
 
 ### Demo, `/demo`
 
@@ -326,11 +332,11 @@ States: busy (`Ops`), nothing open (`Quiet`), loading (`OpsLoading`), no rider p
 - `GET /api/orders` as admin: `id`, `status`, `ready_at`, `rider_id`, `restaurant_id`, `pickup`.
 - `GET /api/ops/delays`: `counts`, `since`, `complete`.
 - `GET /api/ops/surge` every 2 s: `cells[].lat/lng/demand/supply/ratio/surging`, `measured_at`, `enabled`. "2 free slots" is `supply`.
-- The riders come from a route that doesn't exist yet.
+- `GET /api/ops/riders`: online riders, and offline ones who still hold an order, 2,000 at most.
 
-## What the API is missing
+## What the API was missing
 
-Checked against `internal/httpapi/openapi.yaml`. "Must" means that a screen can't be built as drawn without it.
+Numbers 1 to 11 are built: `restaurant_name`, `rider_name`, `prep_minutes`, `rider_assigned_at` and `stops_before` on orders, names on offers, step times in events, `facts.delay_reasons`, `?status=READY,PICKED_UP`, `GET /api/ops/riders`, and the role `viewer` with `POST /api/eval/viewer`. The list as it was:
 
 | # | Missing | Needed by | |
 |---|---|---|---|
@@ -351,13 +357,33 @@ Checked against `internal/httpapi/openapi.yaml`. "Must" means that a screen can'
 
 Not a field, but needed:
 
-- **Security headers for the pages.** Tiles need `connect-src https://tiles.openfreemap.org`, MapLibre's worker `worker-src 'self' blob:`, and its images `img-src 'self' data: blob:`. Today only `/docs` sends a `Content-Security-Policy`, and that one stays as it is.
+- **Security headers for the pages.** Done, in `internal/httpapi/pages.go`. Tiles need `connect-src https://tiles.openfreemap.org` and MapLibre's images `img-src 'self' data: blob:`. Its worker comes from our own server, so `worker-src 'self'` is enough.
 - **`EVAL_MODE=true` and `MOCK_PAYMENTS=true`** on the server that shows the demo.
 - **A public GitHub repository**, or the link on the home page is a 404 for the judges.
-- An `EventSource` carries its token in the address. Nothing may log it, Caddy included.
 - An outage of OpenFreeMap takes the map away, not the page.
 
+## What differs from the canvas
+
+Each picture was put next to its artboard, at 390 and 1440 px.
+
+| What | Why |
+|---|---|
+| Names of places sit a few pixels elsewhere | MapLibre chooses their place from what is around them at that moment |
+| "was here at 8:39" where `ConnectionLost` has 8:40 | the last position is from 8:39:55, and a time is never rounded up |
+| Distances without a map are 0.1 km off (`NoTiles`) | they are calculated from the positions. The canvas has invented ones |
+| The trail joins pings, so it cuts corners | as this document says |
+| A rider who is too far away even at zoom 11 gets the arrow, and the camera stays with door and restaurant | the canvas has no picture of it |
+| 480 to 1023 px: phone layout, and on the home page a part of the large picture | not drawn. Below 480 px the small one grows with the page |
+| 1024 to 1439 px: the map's padding shrinks from 660 and 220 px to 560 and 120 at least | with the drawn padding, 144 px would be left for the map at 1024 |
+| 1440 px without tiles: the list stands in the text column, on flat green | not drawn |
+| The support answer and the banner at 1440 px are as wide as the column | not drawn |
+
 ## How it was checked
+
+What is built: `web/e2e` opens every state at 360, 390, 768, 1024, 1440 and 1920 px, looks for sideways scrolling, and runs axe. `make web-e2e` does it.
+
+The canvas:
+
 
 All artboards were rendered in Chrome and looked at. In the canvas's own runtime, served from a laptop, every one loads without an error, a missing picture or anything outside its frame. A script measured the 52 new ones: no text under 12 px, no texts or plates on top of each other, no contrast under 4.5, nothing pressable under 44 px. The map pictures come from MapLibre with live OpenFreeMap tiles and the style above.
 

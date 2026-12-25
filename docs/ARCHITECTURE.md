@@ -53,6 +53,8 @@ One Go binary, clear modules. Postgres holds the truth. Redis holds only what ca
 **Go stack:** Go (latest stable), chi, pgx v5, sqlc, goose migrations, go-redis v9, golang-jwt v5, slog, testcontainers-go.
 **Web:** Vite, React, TypeScript, Tailwind, TanStack Query, MapLibre GL with OpenFreeMap tiles (no API key).
 
+**Pages** (`httpapi/pages.go`). Only `/`, `/login`, `/demo`, `/rider`, `/restaurant`, `/ops` and `/orders/{id}` return HTML. Every other unknown path keeps the JSON 404. Files with a hash in their name are cached for a year, `index.html` never. A `Content-Security-Policy` allows our own server and the tiles, nothing else. A binary that was built without Node has no pages and says so in its log. The token lives in `sessionStorage`; a link can bring one in its fragment (`#t=…`), which never reaches a server and is removed from the address at once.
+
 ## 3. Repository layout
 
 ```
@@ -69,13 +71,13 @@ internal/surge            where riders are scarce
 internal/ratelimit        limits per account and per IP address
 internal/track            SSE hub, ETA
 internal/support          tools, LLM client, checker, delay classifier
-internal/evalhooks        /api/eval/actors (EVAL_MODE only)
+internal/evalhooks        /api/eval/actors and /api/eval/viewer (EVAL_MODE only)
 internal/platform         config, pg, redis, clock
 db/migrations, db/queries
 deploy/                   Caddyfile, and the part of the scripts that runs on the server
 scripts/                  server setup, deploy, live checks, demos
 test/deploy               a container that stands in for the server, to try the scripts
-web/                      frontend, built into the binary with go:embed
+web/                      frontend, built into the binary with go:embed. src/ is the code, e2e/ the browser tests, dist/ the build (not in git)
 test/contract             black-box tests against BASE_URL
 test/race                 dispatch race tests
 docs/                     BRIEF.md, ARCHITECTURE.md
@@ -89,8 +91,9 @@ CONTEXT.md                living state, decisions, what's next
 - `users(id uuid pk, role, name, email unique null, password_hash null, eval_batch uuid null)`: `eval_batch` says which call to `/api/eval/actors` made the user, and is NULL for real accounts
 - `customers(id pk → users, lat, lng)`: the stored address. There is a row only when the customer gave one
 - `restaurants(id pk → users, lat, lng, prep_minutes, menu jsonb)`
+- `orders.prep_minutes` is the kitchen's plan as it was at ACCEPTED, `rider_assigned_at` when the rider said yes. Both are NULL on orders from before migration 00007
 - `riders(id pk → users, capacity int, load int default 0, CHECK (load BETWEEN 0 AND capacity))`
-- `orders(id, customer_id, restaurant_id, rider_id null, status, payment_status, items jsonb, total numeric(12,2), pickup_lat/lng, drop_lat/lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with null)` with `UNIQUE (customer_id, idempotency_key)`
+- `orders(id, customer_id, restaurant_id, rider_id null, status, payment_status, items jsonb, total numeric(12,2), pickup_lat/lng, drop_lat/lng, idempotency_key, request_hash, placed_at, accepted_at, ready_at, picked_up_at, delivered_at, cancelled_at, promised_at, batched_with null, prep_minutes null, rider_assigned_at null)` with `UNIQUE (customer_id, idempotency_key)`
 - `order_events(id bigserial, order_id, type, from_status, to_status, actor_role, actor_id, data jsonb, at)`: append-only, feeds the timeline, support answers and delay reasons
 - `offers(id, order_id, rider_id, status, distance_m, created_at, expires_at, responded_at, batched_with null, surge_ratio null, surge)`, status `PENDING | ACCEPTED | DECLINED | EXPIRED | REVOKED`
 - `dispatch_jobs(order_id pk, run_at, ready_at, waiting)`, with an index in the order in which workers lease (section 7)
@@ -251,7 +254,7 @@ The same rider repeating a successful accept gets 200 with the same body, becaus
 {"order_id":"…","status":"PICKED_UP","rider":{"id":"…","lat":12.97,"lng":77.59,"updated_at":"…","stale":false},"eta_seconds":540,"eta_at":"…"}
 ```
 
-- Every event also has its name as `type`, for clients that read only the data lines.
+- Every event also has its name as `type`, for clients that read only the data lines. It carries the rider's name, `stops_before` (how many other deliveries the rider makes first) and the time of each step. When the feed fills in a skipped status, the times of later steps are blank in it.
 - **Publishing.** Whoever commits a change that customers can see publishes `changed` to `order:{id}` after the commit: a status, a payment, a rider assigned, an offer declined or expired. The message says nothing else. Subscribers read the order from Postgres, so an old or late message can't show an old status. If publishing fails, it is logged, and the request succeeds.
 - **One feed per followed order**, shared by everybody who follows it, and one Redis connection per process. The feed subscribes to `order:{id}`, and to `rider:{id}:loc` once a rider is assigned. ETA is computed at the gateway, so pings never touch Postgres.
 - Pub/sub can drop messages, so each feed also re-reads its order from Postgres every 5s and sends anything that changed. It also re-reads when a subscription begins, which covers the moment before it and every reconnect.
@@ -296,7 +299,7 @@ Test vector, secret `whsec_aiopen_r2_test`, `t=1700000000`, body `{"id":"evt_1"}
 **The model words the answer, our code states the facts.** The model writes placeholders, `{{status}}`, `{{eta}}` and `{{delay_reason}}`, and our code fills them in after checking the text. Response:
 
 ```json
-{"answer": "…", "facts": {"order_id", "status", "eta_seconds", "promised_at", "late", "delay_reason"}, "tool_calls": ["get_order"], "source": "llm"}
+{"answer": "…", "facts": {"order_id", "status", "eta_seconds", "promised_at", "late", "delay_reason", "delay_reasons": [{"reason", "minutes"}]}, "tool_calls": ["get_order"], "source": "llm"}
 ```
 
 - **Tools:** `get_order`, `get_timeline`, `get_rider_and_eta`, `get_delay_reason`. Their only parameter is an optional `order_id`. The caller comes from the JWT and is never a parameter, and every tool checks access again, so a prompt injection can't read another customer's order. Their results hold no names, dish names, ids or coordinates, so a restaurant can't speak to the model through its menu.
@@ -383,9 +386,11 @@ Error envelope everywhere, including 404, 405 and panics:
 
 400 malformed or failed validation, 401 no or bad token, 403 wrong role or not yours, 404, 409 state conflict, 422 semantic mismatch, 429 with `Retry-After` (section 11). A rider can only use their own `:id` (admins excepted). Admins come from env config, never from public signup.
 
+**Role `viewer`**, for the demo's look at ops. `POST /api/eval/viewer` gives such a token, only in EVAL_MODE, and without it an old one stops working. One guard in front of all routes with a token (`auth.ConfineViewer`) lets a viewer only `GET /api/orders` and `/api/ops/*`, so a route added later is closed to them. They never see people who registered: an order is there only if its customer, restaurant and rider all have an `eval_batch`, and the surge cells are counted again from such accounts alone.
+
 A client that hangs up gets no answer, and its request is a 499 in the logs, not a 500. `GET /healthz` returns the commit that is running as `version`.
 
-Also: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/riders/:id/offers/:offerId/decline`, `GET /api/orders` (role-scoped list), `GET /api/restaurants`, `GET /api/ops/surge`, `GET /healthz`, `GET /readyz`.
+Also: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/riders/:id/offers/:offerId/decline`, `GET /api/orders` (role-scoped list), `GET /api/restaurants`, `GET /api/ops/surge`, `GET /api/ops/riders`, `GET /healthz`, `GET /readyz`.
 
 ## 13. Walkthrough answers
 

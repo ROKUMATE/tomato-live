@@ -56,7 +56,7 @@ export function Picture() {
       <div className={`relative ${FRAME}`}>
         <picture>
           <source media="(min-width: 480px)" srcSet={`${large}, ${large2x} 2x`} />
-          <img src={small} alt="" className="absolute inset-0 size-full" />
+          <img src={small} alt="" width={390} height={330} className="absolute inset-0 size-full" />
         </picture>
       </div>
       <div aria-hidden="true" className="absolute inset-x-0 top-0 h-16 fade-top desk:hidden" />
