@@ -1,6 +1,6 @@
-import { beforeEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { distance } from '../lib/geo'
-import { type Demo, place, PLAN, step } from './script'
+import { type Demo, place, PLAN, resume, start, step } from './script'
 
 // The whole script against a made-up server, with a clock that jumps a second at a time.
 
@@ -36,6 +36,7 @@ it('takes one order from PLACED to DELIVERED in about two minutes', async () => 
   const acts = calls.filter((c) => !c.path.endsWith('/location') && !c.path.endsWith('/offers'))
   expect(acts).toEqual([
     { path: '/api/payments/mock/pay', token: 'Bearer c', body: { order_id: 'o1' } },
+    { path: '/api/orders/o1/status', token: 'Bearer r', body: { status: 'ACCEPTED' } },
     { path: '/api/orders/o1/status', token: 'Bearer r', body: { status: 'READY' } },
     { path: '/api/riders/b/offers/x/accept', token: 'Bearer tb', body: null },
     { path: '/api/orders/o1/status', token: 'Bearer tb', body: { status: 'PICKED_UP' } },
@@ -66,6 +67,22 @@ it('looks for a new offer when the rider lost the one it had', async () => {
   expect(calls.at(-1)?.path).toBe('/api/riders/a/offers/second/accept')
 })
 
+it('says yes again when the answer to the first yes got lost', async () => {
+  let lost = true
+  answers = (path) => {
+    if (path.endsWith('/accept') && lost) {
+      lost = false
+      throw new TypeError('network')
+    }
+    // The server took it, so the offer is no longer open.
+    return Response.json({ offers: [] })
+  }
+  const d: Demo = { ...demo(), stage: 'offered', offer: { rider: 1, id: 'x', seen: 0 } }
+  await expect(step(d, PLAN.answer)).rejects.toMatchObject({ status: 0 })
+  await step(d, PLAN.answer + 1000)
+  expect(d).toMatchObject({ chosen: 1, offer: null, stage: 'toRestaurant' })
+})
+
 it('goes on when somebody else already made the food ready', async () => {
   answers = (path) => (path.endsWith('/status') ? Response.json({ error: { code: 'INVALID_TRANSITION' } }, { status: 409 }) : Response.json({}))
   const d: Demo = { ...demo(), stage: 'cooking' }
@@ -77,4 +94,50 @@ it('moves the rider by the clock, so a tab that slept is not behind', () => {
   const d: Demo = { ...demo(), stage: 'toDoor', chosen: 1 }
   expect(distance(place(d, PLAN.toDoor / 2), { lat: 12.9775, lng: 77.649 })).toBeLessThan(5)
   expect(place(d, PLAN.toDoor * 3)).toEqual(d.dropoff)
+})
+
+const KEY = 'tomato.demo'
+const saved = () => JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as Demo | null
+
+afterEach(() => {
+  vi.clearAllTimers()
+  vi.useRealTimers()
+  sessionStorage.clear()
+})
+
+it('a second demo ends the first, also in the middle of a step', async () => {
+  vi.useFakeTimers()
+  let orders = 0
+  const held: (() => void)[] = []
+  const actor = (id: string) => ({ id, token: `t${id}` })
+  vi.stubGlobal('fetch', (path: string) => {
+    if (path === '/api/eval/actors') return Promise.resolve(Response.json({ riders: [actor('a')], restaurants: [actor('r')], customers: [actor('c')] }))
+    if (path === '/api/orders') return Promise.resolve(Response.json({ id: `o${++orders}`, pickup: { lat: 12.97, lng: 77.64 }, dropoff: { lat: 12.985, lng: 77.658 } }))
+    if (orders === 1) return new Promise<Response>((done) => held.push(() => done(Response.json({}))))
+    return Promise.resolve(Response.json({ offers: [] }))
+  })
+  await start()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(held).toHaveLength(1) // the first ping is on its way
+  await start()
+  const saves = vi.spyOn(Storage.prototype, 'setItem')
+  held.forEach((answer) => answer())
+  await vi.advanceTimersByTimeAsync(3000)
+  expect(new Set(saves.mock.calls.map(([, demo]) => (JSON.parse(demo) as Demo).order))).toEqual(new Set(['o2']))
+  saves.mockRestore()
+})
+
+it('does not give up because the device slept', async () => {
+  vi.useFakeTimers()
+  answers = () => Response.json({ offers: [] })
+  const now = Date.now()
+  sessionStorage.setItem(KEY, JSON.stringify({ ...demo(), stage: 'offered', since: now, pinged: now }))
+  resume()
+  await vi.advanceTimersByTimeAsync(2000)
+  vi.setSystemTime(now + 600_000)
+  await vi.advanceTimersByTimeAsync(2000)
+  expect(saved()?.order).toBe('o1')
+  // Awake and without progress, it still does.
+  await vi.advanceTimersByTimeAsync(95_000)
+  expect(saved()).toBeNull()
 })

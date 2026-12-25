@@ -64,7 +64,8 @@ export function useOrder(id: string, token: string): Followed {
         setHeard(serverNow())
         const { lat, lng, updated_at } = event.rider ?? {}
         if (lat != null && lng != null && updated_at) setTrail((old) => remember(old, { lat, lng, t: Date.parse(updated_at) }))
-        if (event.type !== 'location' && event.type !== 'eta') readRest()
+        // A payment that the restaurant still has to accept comes as nothing but a new ETA.
+        if ((event.type !== 'location' && event.type !== 'eta') || event.status === 'PLACED') readRest()
         return finished(event)
       },
       onChange: (up) => {

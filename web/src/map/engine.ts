@@ -155,6 +155,9 @@ export class Engine {
 
   /** passed are positions that came at the same time as next, but are older. */
   private moveTo(next: Seen, passed: Seen[]): void {
+    // A tab in the background draws no frames, so the disc may have to catch up. Or the
+    // line would lose every bend that came in the meantime.
+    this.advance(performance.now())
     const from = this.at
     const last = this.drawn.at(-1)
     if (from && last && this.glide) {
@@ -173,13 +176,20 @@ export class Engine {
     }
   }
 
-  private readonly step = (now: number): void => {
+  /** Puts the disc where it has to be by now. True when that ends the glide. */
+  private advance(now: number): boolean {
     const { glide } = this
-    if (!glide) return
+    if (!glide) return false
     const part = Math.min(1, Math.max(0, (now - glide.start) / GLIDE))
     this.at = part === 1 ? glide.to : between(glide.from, glide.to, part)
-    if (part === 1) {
-      this.glide = null
+    if (part < 1) return false
+    this.glide = null
+    return true
+  }
+
+  private readonly step = (now: number): void => {
+    if (!this.glide) return
+    if (this.advance(now)) {
       this.settle()
       return
     }

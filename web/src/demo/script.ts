@@ -20,6 +20,8 @@ const PING = 5000
 export const PLAN = { pay: 5000, cook: 10_000, answer: 3000, toRestaurant: 25_000, pickUp: 4000, toDoor: 55_000, handOver: 4000 }
 /** Without any progress for this long, the script gives up. */
 const PATIENCE = 90_000
+/** A step that comes this much too late means that the device slept. */
+const SLEPT = 10_000
 
 type Stage = 'placed' | 'cooking' | 'offered' | 'toRestaurant' | 'toDoor'
 
@@ -86,31 +88,34 @@ export function resume(): void {
 }
 
 let running: ReturnType<typeof setTimeout> | undefined
+let runs = 0
 
 function run(demo: Demo): void {
   clearTimeout(running)
+  const mine = ++runs
   let progress = Date.now()
+  let due = progress
   const next = async () => {
+    // Time that nobody was awake for is not time without progress.
+    if (Date.now() - due > SLEPT) progress = Date.now()
     const { stage } = demo
+    let over = false
     try {
-      if (await step(demo, Date.now())) {
-        forget()
-        return
-      }
-      if (demo.stage !== stage) progress = Date.now()
+      over = await step(demo, Date.now())
     } catch (e) {
       // 409: somebody did it already, such as a second tab. The rest passes, or doesn't.
       const status = e instanceof ApiError ? e.status : 0
-      if (status === 401 || status === 403 || status === 404) {
-        forget()
-        return
-      }
+      over = status === 401 || status === 403 || status === 404
     }
-    if (Date.now() - progress > PATIENCE) {
+    // Another demo has started during the step. What is saved is that one's.
+    if (mine !== runs) return
+    if (demo.stage !== stage) progress = Date.now()
+    if (over || Date.now() - progress > PATIENCE) {
       forget()
       return
     }
     save(demo)
+    due = Date.now() + 1000
     running = setTimeout(() => void next(), 1000)
   }
   running = setTimeout(() => void next(), 0)
@@ -143,6 +148,8 @@ export async function step(demo: Demo, now: number): Promise<boolean> {
     case 'placed':
       if (waited < PLAN.pay) return false
       await post('/api/payments/mock/pay', demo.customer, { order_id: demo.order })
+      // With AUTO_ACCEPT_ON_PAYMENT it is accepted already, and this changes nothing.
+      await done(setStatus(demo, demo.restaurant, 'ACCEPTED'))
       enter('cooking')
       return false
     case 'cooking':
@@ -172,10 +179,18 @@ async function answer(demo: Demo, now: number): Promise<void> {
   if (demo.offer) {
     const { rider: i, id } = demo.offer
     const rider = demo.riders[i]
-    demo.offer = null // an offer that is gone is looked for again
-    if (!rider) return
-    await post(`/api/riders/${rider.id}/offers/${id}/accept`, rider.token)
-    demo.chosen = i
+    if (rider) {
+      try {
+        await post(`/api/riders/${rider.id}/offers/${id}/accept`, rider.token)
+        demo.chosen = i
+      } catch (e) {
+        // Without a clear no, the server may have taken the yes. It takes the same one twice.
+        // An offer that is gone is looked for again.
+        if (e instanceof ApiError && e.status >= 400 && e.status < 500) demo.offer = null
+        throw e
+      }
+    }
+    demo.offer = null
     return
   }
   const lists = await Promise.all(demo.riders.map((r) => call<{ offers: Offer[] }>('GET', `/api/riders/${r.id}/offers`, { token: r.token })))
