@@ -36,6 +36,7 @@ describe('two orders', () => {
     const trip = tripOf(inOrder([at('a', 'READY', '02'), at('b', 'READY', '05')]), here)
     expect(trip).toMatchObject({ title: 'Two pickups', button: 'A picked up', to: 'PICKED_UP' })
     expect(trip?.legs[1]?.text).toBe('Then this one, at the same restaurant')
+    expect(trip?.stops.map((s) => [s.n, s.plate])).toEqual([[1, 'A, B']])
   })
 })
 

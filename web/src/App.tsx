@@ -1,3 +1,4 @@
+import { DemoPage } from './demo/DemoPage'
 import { Home } from './home/Home'
 import { pageOf, usePath } from './lib/router'
 import { Login } from './login/Login'
@@ -17,7 +18,7 @@ export function App() {
     case 'order':
       return <Tracking key={page.id} id={page.id} />
     case 'demo':
-      return <Later title="The demo is not built yet" />
+      return <DemoPage />
     case 'rider':
       return <RiderPage />
     case 'restaurant':
@@ -25,12 +26,11 @@ export function App() {
     case 'ops':
       return <OpsPage />
     case 'nothing':
-      return <Later title="There is nothing here" />
+      return <Nothing title="There is nothing here" />
   }
 }
 
-/** Until the next step builds these screens. */
-function Later({ title }: { title: string }) {
+function Nothing({ title }: { title: string }) {
   useTitle(`${title} · Tomato`)
   return (
     <Column>

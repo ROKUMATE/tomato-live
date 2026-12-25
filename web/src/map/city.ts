@@ -40,8 +40,8 @@ export interface City {
 export interface CityLook {
   /** People can move and zoom it. */
   movable: boolean
-  /** Always this place. Without it, wherever the riders and orders are. */
-  centre?: Point
+  /** Always these places. Without them, wherever the riders and orders are. */
+  frame?: Point[]
   /** The part under the key. */
   covered: Box[]
 }
@@ -49,10 +49,10 @@ export interface CityLook {
 const CAMERA = 600
 /** Around what there is to see. */
 const PADDING = { top: 70, bottom: 60, left: 50, right: 50 }
+const SMALL_PADDING = { top: 24, bottom: 50, left: 24, right: 24 }
 const NOWHERE: Point = { lat: 12.9716, lng: 77.5946 }
 /** Whoever is further away than this from the middle doesn't zoom the map out. */
 const CITY = 25_000
-const CLOSE_UP = 12.6
 
 /** A place in Web Mercator, where the whole world is 1 wide. */
 interface World {
@@ -111,9 +111,8 @@ export class CityMap {
     const css = getComputedStyle(document.documentElement)
     const color = (name: string) => css.getPropertyValue(`--color-${name}`).trim()
     this.color = { ink: color('ink'), white: color('white'), tomato: color('tomato') }
-    const { lng, lat } = look.centre ?? NOWHERE
     this.ground = new Ground(canvas, {
-      center: [lng, lat], zoom: look.centre ? CLOSE_UP : 11, minZoom: 3, maxZoom: 16.5,
+      center: [NOWHERE.lng, NOWHERE.lat], zoom: 11, minZoom: 3, maxZoom: 16.5,
       interactive: look.movable, dragRotate: false, pitchWithRotate: false, touchPitch: false,
       // On a phone the page scrolls with one finger, and the map moves with two.
       cooperativeGestures: matchMedia('(pointer: coarse)').matches,
@@ -154,7 +153,7 @@ export class CityMap {
     for (const id of gone) this.riders.delete(id)
     this.host.dataset['riders'] = String(this.riders.size)
     this.group()
-    if (!this.fitted && !this.look.centre) this.fitted = this.all(false)
+    if (!this.fitted) this.fitted = this.all(false)
     this.draw()
     cancelAnimationFrame(this.tick)
     this.tick = requestAnimationFrame(this.step)
@@ -166,11 +165,12 @@ export class CityMap {
 
   /** Shows everybody. False when there is nobody. */
   all(animate = true): boolean {
-    const points = oneCity([...this.city.riders, ...this.city.waiting.map((w) => w.at), ...this.city.kitchens])
+    const { frame } = this.look
+    const points = frame ?? oneCity([...this.city.riders, ...this.city.waiting.map((w) => w.at), ...this.city.kitchens])
     if (points.length === 0) return false
     const bounds = new LngLatBounds()
     for (const { lng, lat } of points) bounds.extend([lng, lat])
-    const camera = this.map.cameraForBounds(bounds, { padding: PADDING, maxZoom: 14 })
+    const camera = this.map.cameraForBounds(bounds, { padding: frame ? SMALL_PADDING : PADDING, maxZoom: 14 })
     if (!camera) return false
     if (animate && !this.still.matches) this.map.easeTo({ ...camera, duration: CAMERA })
     else this.map.jumpTo(camera)
@@ -355,7 +355,9 @@ export class CityMap {
 
   private block(): void {
     const { w, h } = this.size
-    this.ground.block([...this.look.covered, { x: 0, y: h - 24, w, h: 24 }])
+    // The buttons and the line about where the map is from.
+    const buttons = this.look.movable ? [{ x: w - 56, y: 12, w: 44, h: 148 }] : []
+    this.ground.block([...this.look.covered, ...buttons, { x: 0, y: h - 24, w, h: 24 }])
   }
 }
 

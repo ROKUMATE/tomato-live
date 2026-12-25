@@ -112,6 +112,7 @@
   --breakpoint-*: initial;
   --breakpoint-tab: 480px;
   --breakpoint-desk: 1024px;
+  --breakpoint-wide: 1440px; /* the demo's bar in one line */
 }
 
 @layer base {
@@ -129,6 +130,12 @@
     outline: 3px solid var(--color-ink);
     outline-offset: 3px;
   }
+}
+
+/* For a box with a ground that lies on a map. Chromium doesn't draw a WebGL canvas behind
+   something opaque, but it leaves out the mirrored part, at the other end of the map. */
+@utility over-map {
+  opacity: 0.999;
 }
 
 /* Food over its plan, and the areas on the key of the ops map. */

@@ -118,7 +118,7 @@ export function Attribution() {
       href="https://www.openstreetmap.org/copyright"
       target="_blank"
       rel="noreferrer"
-      className="absolute right-0 bottom-0 bg-land px-2 pt-0.5 pb-px text-12 font-medium text-ink-soft focus-visible:-outline-offset-3"
+      className="over-map absolute right-0 bottom-0 bg-land px-2 pt-0.5 pb-px text-12 font-medium text-ink-soft focus-visible:-outline-offset-3"
     >
       OpenFreeMap © OpenMapTiles, data from OpenStreetMap
     </a>

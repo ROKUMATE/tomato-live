@@ -7,7 +7,7 @@ export const ANSWER_TIME = 30
 
 /** An offer that is gone this shortly before its end ran out: our idea of the server's
  *  time is up to a second off, and the last list is up to a second old. */
-const ROUNDING = 1500
+export const ROUNDING = 1500
 
 export interface OnScreen {
   offer: Offer | null

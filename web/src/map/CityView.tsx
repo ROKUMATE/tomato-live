@@ -11,14 +11,14 @@ interface Props {
   className: string
   /** With the key and the buttons, for a map that can be moved. */
   full?: boolean
-  centre?: Point
+  frame?: Point[]
   children?: ReactNode
 }
 
 const KEY = { x: 0, y: 0, w: 318, h: 134 }
 
 /** The map of ops. In the demo it is small and stays where it is. */
-export function CityView({ city, words, className, full = false, centre, children }: Props) {
+export function CityView({ city, words, className, full = false, frame, children }: Props) {
   const host = useRef<HTMLElement>(null)
   const canvas = useRef<HTMLDivElement>(null)
   const sheet = useRef<HTMLCanvasElement>(null)
@@ -27,7 +27,7 @@ export function CityView({ city, words, className, full = false, centre, childre
 
   const start = useEffectEvent((module: typeof import('./city')) => {
     if (!host.current || !canvas.current || !sheet.current) return
-    engine.current = new module.CityMap(host.current, canvas.current, sheet.current, { movable: full, covered: full ? [KEY] : [], ...(centre ? { centre } : {}) }, city, setTiles)
+    engine.current = new module.CityMap(host.current, canvas.current, sheet.current, { movable: full, covered: full ? [KEY] : [], ...(frame ? { frame } : {}) }, city, setTiles)
   })
   useEffect(() => {
     let gone = false
@@ -64,7 +64,7 @@ export function CityView({ city, words, className, full = false, centre, childre
       )}
       {full && <Key />}
       {full && tiles !== 'none' && (
-        <div className="absolute right-3 bottom-8 flex flex-col gap-2">
+        <div className="absolute top-3 right-3 not-tab:top-[146px] flex flex-col gap-2">
           <MapButton name="Zoom in" path="M-7 0H7M0 -7V7" onClick={() => engine.current?.zoom(1)} />
           <MapButton name="Zoom out" path="M-7 0H7" onClick={() => engine.current?.zoom(-1)} />
           <MapButton name="Show everybody" path="M-8 -3V-8H-3M3 -8H8V-3M8 3V8H3M-3 8H-8V3" onClick={() => engine.current?.all()} />
@@ -95,7 +95,7 @@ const MARKS: [CityMarkKind, string][] = [
 
 function Key() {
   return (
-    <ul aria-label="Key" className="absolute top-0 left-0 grid w-[318px] grid-cols-[1fr_1.25fr] gap-x-2.5 gap-y-1 bg-land pt-2.5 pr-3.5 pb-2 pl-4 text-15 font-medium">
+    <ul aria-label="Key" className="over-map absolute top-0 left-0 grid w-[318px] grid-cols-[1fr_1.25fr] gap-x-2.5 gap-y-1 bg-land pt-2.5 pr-3.5 pb-2 pl-4 text-15 font-medium">
       {MARKS.map(([kind, name]) => (
         <li key={kind} className="flex items-center gap-1.5 whitespace-nowrap">
           <CityMark kind={kind} />

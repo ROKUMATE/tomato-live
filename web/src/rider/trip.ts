@@ -38,11 +38,25 @@ export interface TripView {
 
 const COUNT = ['No', 'One', 'Two', 'Three', 'Four', 'Five']
 
+/** Closer than this is the same place. */
+const SAME = 30
+
+/** One mark for each place, with the first number and all codes. */
+function stopsOf(orders: OpenOrder[]): Stop[] {
+  const stops: Stop[] = []
+  orders.forEach((o, i) => {
+    const same = stops.find((s) => distance(s.at, goal(o)) < SAME)
+    if (same) same.plate += `, ${codeOf(o.id)}`
+    else stops.push({ id: o.id, at: goal(o), shape: 'number', n: i + 1, plate: codeOf(o.id) })
+  })
+  return stops
+}
+
 /** at is null while nobody knows where the rider is: then there are no distances. */
 export function tripOf(orders: OpenOrder[], at: Point | null): TripView | null {
   const [first, ...rest] = orders
   if (!first) return null
-  const away = at && readable(distance(at, goal(first)))
+  const away = at && readable(distance(at, goal(first)), 10)
   const to = carried(first) ? 'DELIVERED' : 'PICKED_UP'
   const done = to === 'DELIVERED' ? 'delivered' : 'picked up'
   if (rest.length === 0) {
@@ -69,7 +83,7 @@ export function tripOf(orders: OpenOrder[], at: Point | null): TripView | null {
   let before = goal(first)
   const legs = orders.map((order, i): Leg => {
     const further = readable(distance(before, goal(order)))
-    const samePlace = distance(before, goal(order)) < 30
+    const samePlace = distance(before, goal(order)) < SAME
     before = goal(order)
     const title = `Order ${codeOf(order.id)}, ${countDishes(order)}`
     if (i === 0) return { order, title, text: carried(order) && kinds.size === 2 ? 'First, because you carry it already' : 'First, because you accepted it first' }
@@ -80,7 +94,7 @@ export function tripOf(orders: OpenOrder[], at: Point | null): TripView | null {
     title: `${COUNT[orders.length] ?? orders.length} ${what}`,
     detail: away ? `${away} to the first` : `Order ${codeOf(first.id)} first`,
     legs,
-    stops: orders.map((o, i) => ({ id: o.id, at: goal(o), shape: 'number', n: i + 1, plate: codeOf(o.id) })),
+    stops: stopsOf(orders),
     button: `${codeOf(first.id)} ${done}`,
     to,
   }

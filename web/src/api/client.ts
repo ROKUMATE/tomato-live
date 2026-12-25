@@ -37,11 +37,13 @@ export interface CallOptions {
   body?: unknown
   headers?: Record<string, string>
   signal?: AbortSignal
+  /** Told the status of the answer, good or bad. */
+  onStatus?: (status: number) => void
 }
 
 const TIMEOUT = 15_000
 
-export async function call<T>(method: 'GET' | 'POST', path: string, { token, body, headers, signal }: CallOptions = {}): Promise<T> {
+export async function call<T>(method: 'GET' | 'POST', path: string, { token, body, headers, signal, onStatus }: CallOptions = {}): Promise<T> {
   const timeout = AbortSignal.timeout(TIMEOUT)
   let res: Response
   try {
@@ -61,6 +63,7 @@ export async function call<T>(method: 'GET' | 'POST', path: string, { token, bod
     throw new ApiError(0, 'NO_ANSWER', 'The server does not answer')
   }
   learnTime(res.headers)
+  onStatus?.(res.status)
   if (!res.ok) throw await errorOf(res)
   return (await res.json()) as T
 }

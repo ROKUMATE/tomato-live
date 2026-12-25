@@ -80,9 +80,9 @@ function Ops({ me }: { me: Me }) {
       full
       city={city}
       words={known ? `City map with ${known.riders.length} riders and the open orders.` : 'City map with the open orders.'}
-      className="h-[520px] border-ink not-desk:mt-7 not-desk:border-t-2 desk:sticky desk:top-0 desk:h-[calc(100dvh-66px)] desk:min-w-0 desk:flex-1 desk:border-r-2"
+      className="h-[520px] border-ink not-desk:mt-7 not-desk:border-t-2 desk:sticky desk:top-0 desk:h-[calc(100dvh-64px)] desk:min-w-0 desk:flex-1 desk:border-r-2"
     >
-      {desk && banner && <div className="absolute inset-x-0 bottom-15">{banner}</div>}
+      {desk && banner && <div className="over-map absolute inset-x-0 bottom-15">{banner}</div>}
     </CityView>
   )
   return (
@@ -107,7 +107,7 @@ function Header({ counts, loading }: { counts: Counts; loading: boolean }) {
     [counts.online, 'riders online'], [counts.free, 'free'], [counts.open, 'open orders'], [counts.waiting, counts.waiting === 1 ? 'waits for a rider' : 'wait for a rider'], [counts.late, 'late in 24 hours'],
   ]
   return (
-    <header className="flex min-h-16 flex-wrap items-center justify-between gap-x-6 gap-y-1 border-b-2 border-ink py-2 pr-5 pl-4 desk:h-[66px] desk:flex-nowrap desk:py-0">
+    <header className="flex min-h-16 flex-wrap items-center gap-x-6 gap-y-1 border-b-2 border-ink py-2 pr-5 pl-4 desk:h-16 desk:flex-nowrap desk:justify-between desk:py-0">
       <h1 className="text-22 leading-7 font-extrabold not-desk:w-full">Tomato ops</h1>
       {loading ? (
         <p className="text-16 leading-5 font-medium">Loading the city</p>
@@ -127,7 +127,7 @@ function Part({ title, note, children }: { title: string; note: string; children
   return (
     <section aria-label={title}>
       <div className="mb-1 flex items-baseline justify-between gap-4">
-        <h2 className="text-21 leading-7 font-bold">{title}</h2>
+        <h2 className="text-21 leading-7 font-bold whitespace-nowrap">{title}</h2>
         <p className="text-right text-14 leading-5 font-medium text-ink-soft">{note}</p>
       </div>
       {children}
@@ -148,16 +148,22 @@ function Waiting({ waiting, loading, left }: { waiting: WaitingOrder[]; loading:
     <Part title="Waiting for a rider" note={waiting.length > 0 ? 'Longest first' : ''}>
       {loading ? <Blocks n={7} /> : waiting.length === 0 ? <Nothing>No order waits for a rider.</Nothing> : (
         <table className="w-full table-fixed border-collapse text-16 font-medium tabular-nums">
+          <colgroup>
+            <col className="w-[66px]" />
+            <col />
+            <col className="w-[82px]" />
+            <col className="w-[74px]" />
+          </colgroup>
           <thead className="sr-only">
             <tr><th>Order</th><th>Restaurant</th><th>Surge</th><th>Waiting</th></tr>
           </thead>
           <tbody>
             {waiting.slice(0, ROWS).map((o) => (
               <tr key={o.id} className="border-t border-hairline">
-                <td className="w-[66px] py-1.5 font-bold">{codeOf(o.id)}</td>
-                <td className="truncate py-1.5 pr-2">{o.restaurant}</td>
-                <td className="w-[74px] py-1.5 pr-2 whitespace-nowrap">{o.surge && 'in surge'}</td>
-                <td className="w-[74px] py-1 text-right">
+                <td className="py-1.5 font-bold">{codeOf(o.id)}</td>
+                <td className="py-1.5 pr-2 [overflow-wrap:anywhere] desk:truncate">{o.restaurant}</td>
+                <td className="py-1.5 whitespace-nowrap">{o.surge && 'in surge'}</td>
+                <td className="py-1 text-right">
                   <span className={`inline-block px-2 py-px font-bold whitespace-nowrap ${o.minutes > 0 ? 'bg-tomato text-white' : 'bg-white'}`}>{o.minutes} min</span>
                 </td>
               </tr>
@@ -178,9 +184,9 @@ function Reasons({ delays, loading }: { delays: Delays | undefined; loading: boo
       {loading || !delays ? <Blocks n={6} /> : late === 0 ? <Nothing>Nothing was late.</Nothing> : (
         <ul className="text-16 font-medium">
           {reasonsOf(delays.counts).map(({ name, count, part }) => (
-            <li key={name} className="grid min-h-[29px] grid-cols-[164px_minmax(28px,auto)_minmax(0,1fr)] items-center gap-x-1.5">
+            <li key={name} className="grid min-h-[29px] grid-cols-[170px_minmax(28px,auto)_minmax(0,1fr)] items-center">
               <span>{name}</span>
-              <b>{count}</b>
+              <b className="pr-1.5">{count}</b>
               <span aria-hidden="true" className="h-3.5 bg-ink" style={{ width: `${part * 100}%` }} />
             </li>
           ))}

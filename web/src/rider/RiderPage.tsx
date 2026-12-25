@@ -212,9 +212,11 @@ function OfferScreen({ offer, rider, now, trail }: { offer: Offer; rider: Rider;
         </>
       }
     >
-      <section aria-label="New offer" className="relative flex-none bg-tomato px-4 pt-4 pb-9 text-white">
+      <section aria-label="New offer" className="relative flex-none bg-tomato px-4 pt-4 pb-[42px] text-white">
         <div className="flex items-center justify-between">
-          <h1 role="alert" className="text-26 leading-8 font-bold">New offer</h1>
+          <div role="alert">
+            <h1 className="text-26 leading-8 font-bold">New offer</h1>
+          </div>
           <Button kind="white-line" disabled={busy !== null} onClick={rider.decline}>
             {busy === 'decline' ? 'Declining' : 'Decline'}
           </Button>
@@ -236,7 +238,7 @@ function OfferScreen({ offer, rider, now, trail }: { offer: Offer; rider: Rider;
         words="Your position, the pickup and the drop."
       />
       <ol className="flex flex-col gap-3 px-4 pt-3.5">
-        <Line mark={<RingMark />} title={`${readable(offer.distance_m)} to the restaurant`} text={offer.restaurant_name} />
+        <Line mark={<RingMark />} title={`${readable(offer.distance_m, 10)} to the restaurant`} text={offer.restaurant_name} />
         <Line
           mark={<Door size={40} />}
           title={`${far} on to the customer`}
@@ -277,7 +279,7 @@ function TripScreen({ trip, rider, header, trail, old }: { trip: TripView; rider
       action={
         <>
           {problem && <p role="alert" className="pb-2 text-16 font-bold">{problem}</p>}
-          <Button size={112} className={trip.legs.length > 1 ? 'text-36' : ''} disabled={busy !== null} onClick={() => first && rider.step(first.order, trip.to)}>
+          <Button size={trip.legs.length > 1 ? 113 : 112} disabled={busy !== null} onClick={() => first && rider.step(first.order, trip.to)}>
             {busy === 'step' ? 'One moment' : trip.button}
           </Button>
         </>

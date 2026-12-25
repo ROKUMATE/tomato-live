@@ -1,4 +1,4 @@
-import type { ButtonHTMLAttributes, ReactNode } from 'react'
+import type { ButtonHTMLAttributes, ReactNode, Ref } from 'react'
 
 // Only buttons are round, so what is round can be pressed. DESIGN.md, "Parts".
 
@@ -21,6 +21,8 @@ const SIZE = {
   // The rider's. The text gets the room of a long one: "B6D2 picked up".
   96: 'rounded-[28px] min-h-24 w-full px-4 text-34 leading-[1.1]',
   112: 'rounded-[28px] min-h-28 w-full px-4 text-42',
+  // With the order's code in front.
+  113: 'rounded-[28px] min-h-28 w-full px-4 text-36',
   120: 'rounded-[28px] min-h-30 w-full px-4 text-42',
   148: 'rounded-[28px] min-h-37 w-full px-4 text-52 leading-[1.1]',
   // The home page's: 72 px high on phones and 84 on desktops.
@@ -31,6 +33,7 @@ interface Props extends ButtonHTMLAttributes<HTMLButtonElement> {
   kind?: keyof typeof KIND
   size?: keyof typeof SIZE
   children: ReactNode
+  ref?: Ref<HTMLButtonElement>
 }
 
 export function Button({ kind = 'ink', size = 48, disabled, className = '', ...rest }: Props) {
