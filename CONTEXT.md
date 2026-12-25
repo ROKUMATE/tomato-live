@@ -4,7 +4,7 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons) and 7 (deployment) are merged. Step 8 (rate limits, batching, surge) is on branch `step-8-bonus`. Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
+Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons), 7 (deployment) and 8 (rate limits, batching, surge) are merged. Step 9 (frontend) is on branch `step-9-frontend`: so far only its design, in `web/DESIGN.md`, and no code. Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
 
 Working:
 - Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
@@ -38,6 +38,11 @@ Everything else about the deployment was tried on a laptop. Still open until the
 
 ## Decisions
 
+- **The frontend's design is "By place"** (the user's choice out of three): a green map, one big number, facts where they happened. `web/DESIGN.md` has the rules and the link to the canvas.
+- **Tomato red means "live, or needs attention now"** (the user's rule), and never alone. So riders on the ops map are never red, and a late order isn't either.
+- **Maps are MapLibre with OpenFreeMap tiles**, recoloured (the user's choice). They come from outside, so every screen must work without them.
+- **We draw no route ahead and no invented trail** (the user's rule). A trail is only what this page has received.
+- **The fonts will be served by us** (Anek Latin and Anek Devanagari, OFL 1.1), so no page depends on Google.
 - **Reads have a limit of their own**, 30,000 per minute (the user's choice). Polling offers every second and following orders must not use up the 3,000 for everything else.
 - **The flags are on in the code too**, not only in `.env.example`, so an old `.env` on a server doesn't silently lack a feature.
 - **`batched_with` has no foreign key**, on purpose: with one, offering the second order while the first is delivered is a deadlock. Seen in `TestBatchWhileTheFirstOrderEnds`.
@@ -139,6 +144,7 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **`REFUND_DUE` is only a mark.** Nobody pays the money back, and support doesn't say that anybody will.
 - **A deployment takes the site away for about a second** (measured on the stand-in), because Caddy is replaced too. While only the app is replaced, requests wait up to 5s. Open streams are cut and browsers connect again.
 - **There are no backups** of the server's database.
+- **The API lacks fields that the frontend needs**: names on orders and offers, a route with all riders for admins, a way for the demo to see ops, a filter by status. The list is in `web/DESIGN.md`, "What the API is missing".
 - Menus can't be changed after registration.
 - Tokens can't be revoked.
 
@@ -160,5 +166,6 @@ Three pairs were planned. The first try ran six stacks at once, overloaded Docke
 
 ## What's next
 
-1. **Deployment day**: `docs/DEPLOY.md`. The GitHub repository is still private, and the brief wants it public.
-2. The optional frontend.
+1. **Deployment day**: `docs/DEPLOY.md`. The GitHub repository is still private, and the brief wants it public. The home page will link to it too.
+2. **Frontend, first the API**: the fields and routes marked "must" in `web/DESIGN.md`.
+3. **Frontend, then the screens**, in `web/`, built into the binary with `go:embed`.
