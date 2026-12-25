@@ -51,6 +51,7 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **A leftover is an open order placed over 60 minutes ago** (the user's rule), and it is left out only on request: `?recent=true`. `/api/ops/delays` without it answers as before, because the orders that are latest would vanish from it. So those counts can still be mostly leftovers. With 3,000 leftovers each query takes under 4 ms, and no new index was needed.
 - **The demo stops after 15 minutes without a press**, or a forgotten tab would send positions for ever.
 - **The demo's clock is a small worker** (`lib/ticker.ts`), because browsers slow the timers of a hidden tab down to one a minute, and the riders would go offline while the visitor looks at a full-screen tab.
+- **The yes to sharing a position belongs to one rider** (`usePosition.ts`), so the next one to sign in on the same tab is asked again. Found by the security review.
 - **A rider's page opened by the demo never asks for the browser's position.** It hears the demo's through a `BroadcastChannel`.
 - **Each tab has its own demo**, because its accounts and tokens lie in `sessionStorage`. A reload goes on.
 - **The map's file is asked for only after the text is painted.** With both at once, Lighthouse had the ETA at 3.8s on a slow phone, afterwards at 1.8s.

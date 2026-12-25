@@ -98,7 +98,10 @@ export class CityMap {
   private size = { w: 0, h: 0 }
   private scale = 0
   private tick = 0
-  private fitted = false
+  /** What the camera was put around: only orders, while nobody knew where the riders are. */
+  private fitted: 'nothing' | 'orders' | 'riders' = 'nothing'
+  /** Somebody has moved the map, so it stays where it is. */
+  private moved = false
 
   /** Throws when the browser has no WebGL. */
   constructor(host: HTMLElement, canvas: HTMLElement, sheet: HTMLCanvasElement, look: CityLook, city: City, onTiles: (tiles: Tiles) => void) {
@@ -122,6 +125,9 @@ export class CityMap {
     this.map.keyboard.disableRotation()
     this.resize()
     this.map.on('move', () => this.draw())
+    this.map.on('movestart', (e) => {
+      if (e.originalEvent) this.moved = true
+    })
     this.map.on('zoom', () => this.group())
     this.map.on('moveend', () => this.block())
     this.map.on('load', () => this.block())
@@ -153,18 +159,25 @@ export class CityMap {
     for (const id of gone) this.riders.delete(id)
     this.host.dataset['riders'] = String(this.riders.size)
     this.group()
-    if (!this.fitted) this.fitted = this.all(false)
+    const riders = city.riders.length > 0
+    if ((this.fitted === 'nothing' || (this.fitted === 'orders' && riders && !this.moved)) && this.fit(false)) this.fitted = riders ? 'riders' : 'orders'
     this.draw()
     cancelAnimationFrame(this.tick)
     this.tick = requestAnimationFrame(this.step)
   }
 
   zoom(by: number): void {
+    this.moved = true
     this.map.zoomTo(this.map.getZoom() + by, { duration: this.still.matches ? 0 : CAMERA })
   }
 
-  /** Shows everybody. False when there is nobody. */
-  all(animate = true): boolean {
+  /** Shows everybody. */
+  all(): void {
+    this.fit(true)
+  }
+
+  /** False when there is nobody. */
+  private fit(animate: boolean): boolean {
     const { frame } = this.look
     const points = frame ?? oneCity([...this.city.riders, ...this.city.waiting.map((w) => w.at), ...this.city.kitchens])
     if (points.length === 0) return false

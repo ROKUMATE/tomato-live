@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { order } from '../tracking/fixtures'
-import { FOCUS, follow, length, newest, READING, stageOf, summaryOf, type Tab, turnOf } from './stage'
+import { FOCUS, follow, length, newest, reachedOf, READING, stageOf, summaryOf, type Tab, turnOf } from './stage'
 
 const none = { payment_status: 'PAID', rider_id: null } as const
 
@@ -24,6 +24,16 @@ describe('whose turn it is', () => {
 it('has six stages', () => {
   const at = (status: typeof order.status, rider_id: string | null = null) => stageOf({ ...none, status, rider_id })
   expect([at('PLACED'), at('ACCEPTED'), at('READY'), at('READY', 'r'), at('PICKED_UP', 'r'), at('DELIVERED', 'r')]).toEqual([0, 1, 2, 3, 4, 5])
+})
+
+it('says how far a cancelled order got', () => {
+  const cancelled = { ...none, status: 'CANCELLED' as const, accepted_at: null, ready_at: null, rider_assigned_at: null, picked_up_at: null }
+  const at = '2026-12-25T10:00:00Z'
+  expect(reachedOf(cancelled)).toBe(0)
+  expect(reachedOf({ ...cancelled, accepted_at: at })).toBe(1)
+  expect(reachedOf({ ...cancelled, accepted_at: at, ready_at: at })).toBe(2)
+  expect(reachedOf({ ...cancelled, accepted_at: at, ready_at: at, rider_assigned_at: at })).toBe(3)
+  expect(reachedOf({ ...none, status: 'DELIVERED' } as typeof cancelled & { status: 'DELIVERED' })).toBe(5)
 })
 
 it('believes the answer that is further', () => {

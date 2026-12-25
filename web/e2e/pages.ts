@@ -95,7 +95,7 @@ const offer: Offer = {
 const standing = (at: Point) => async (page: Page) => {
   await page.context().grantPermissions(['geolocation'])
   await page.context().setGeolocation({ latitude: at.lat, longitude: at.lng })
-  await page.addInitScript(() => sessionStorage.setItem('tomato.sharing', '1'))
+  await page.addInitScript((id) => sessionStorage.setItem('tomato.sharing', id), order.rider_id!)
 }
 const rides = (orders: Order[], offers: Offer[] = []) => ({ '/offers': { offers }, '/api/orders': list(orders), '/api/orders/': orders[0] ?? {}, '/location': {} })
 const PHONE = { width: 390, height: 844 }
@@ -138,6 +138,7 @@ const rider: PageState[] = [
     },
   },
   { page: 'rider', name: 'store-down', heading: 'Positions don’t arrive', says: [/The fault is on our side/], answers: { ...rides([]), '/location': (r: Route) => r.fulfill(failure(503, 'LOCATION_STORE_UNAVAILABLE')) }, before: standing(HERE) },
+  { page: 'rider', name: 'store-down-order', heading: 'To the restaurant', says: [/The fault is on our side/, 'Picked up'], answers: { ...rides([toPickup]), '/location': (r: Route) => r.fulfill(failure(503, 'LOCATION_STORE_UNAVAILABLE')) }, before: standing(HERE) },
   { page: 'rider', name: 'no-answer', heading: 'No answer from the server', says: ['Try now'], answers: { '/api': lost }, before: standing(HERE) },
   { page: 'rider', name: 'wrong-role', role: 'customer', heading: 'This page is for riders', says: ['You are signed in as a customer.', 'Sign in with another account'], answers: {} },
 ]

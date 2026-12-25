@@ -1,3 +1,4 @@
+import { useQueryClient } from '@tanstack/react-query'
 import { type ReactNode, useEffect, useMemo } from 'react'
 import type { ApiError } from '../api/client'
 import { type Role, signOut, token as savedToken, whoIs } from '../api/session'
@@ -56,9 +57,13 @@ function signInAgain(path: string, replace = false): void {
 
 /** Leaves for the login page when the server no longer takes the token. */
 export function useSignedOut(path: string, ...errors: (ApiError | null)[]): boolean {
+  const client = useQueryClient()
   const out = errors.some((e) => e?.status === 401)
   useEffect(() => {
-    if (out) signInAgain(path, true)
-  }, [out, path])
+    if (!out) return
+    // The answers stay in memory, and this error with them: it would end the next session too.
+    client.clear()
+    signInAgain(path, true)
+  }, [out, path, client])
   return out
 }

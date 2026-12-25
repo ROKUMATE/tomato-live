@@ -13,6 +13,7 @@ export function token(): string | null {
 
 export function signIn(value: string): void {
   kept = value
+  setPlayed(false)
   try {
     sessionStorage.setItem(KEY, value)
   } catch {

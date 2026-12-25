@@ -6,7 +6,7 @@ import { serverNow } from '../lib/clock'
 import { type Polled, usePoll } from '../lib/usePoll'
 import type { Me } from '../ui/Guard'
 import { close, next, NOTHING, type OnScreen, read, timeIsUp } from './offer'
-import { inOrder } from './trip'
+import { carried, inOrder } from './trip'
 
 const EVERY = 1000
 /** The orders only change when the rider does something, so not every time. */
@@ -35,7 +35,7 @@ export function useRider({ id, token }: Me): Rider {
   const [screen, setScreen] = useState(NOTHING)
   const [orders, setOrders] = useState<Order[]>()
   const [busy, setBusy] = useState<Rider['busy']>(null)
-  const [problem, setProblem] = useState<string | null>(null)
+  const [failed, setFailed] = useState<{ about: string; text: string } | null>(null)
   const round = useRef(0)
   const mine = useRef<string[]>([])
   const watched = useRef<string | null>(null)
@@ -58,13 +58,13 @@ export function useRider({ id, token }: Me): Rider {
     return null // nobody reads it; what came is in the state
   }, { every: EVERY, hidden: true })
 
-  const act = (what: NonNullable<Rider['busy']>, action: () => Promise<void>) => {
+  const act = (what: NonNullable<Rider['busy']>, about: string, action: () => Promise<void>) => {
     if (busy) return
     setBusy(what)
-    setProblem(null)
+    setFailed(null)
     // A poll that has already left the server knows nothing of this.
     void client.cancelQueries({ queryKey: key }).then(action).catch((e: unknown) => {
-      setProblem(e instanceof ApiError && e.status !== 0 && e.status < 500 ? e.message : NO_ANSWER)
+      setFailed({ about, text: e instanceof ApiError && e.status !== 0 && e.status < 500 ? e.message : NO_ANSWER })
     }).finally(() => {
       setBusy(null)
       void client.invalidateQueries({ queryKey: key })
@@ -74,7 +74,7 @@ export function useRider({ id, token }: Me): Rider {
   const answer = (what: 'accept' | 'decline') => {
     const { offer } = screen
     if (!offer) return
-    act(what, async () => {
+    act(what, offer.offer_id, async () => {
       try {
         await call('POST', `/api/riders/${id}/offers/${offer.offer_id}/${what}`, { token })
       } catch (e) {
@@ -91,11 +91,16 @@ export function useRider({ id, token }: Me): Rider {
     })
   }
 
+  // Only next to the button that failed: "Press again" must not stand under another one.
+  const first = orders?.[0]
+  const shown = screen.offer?.offer_id ?? (first && first.id + (carried(first) ? 'DELIVERED' : 'PICKED_UP'))
+  const problem = failed && failed.about === shown ? failed.text : null
+
   return {
     orders, screen, busy, problem, polled,
     accept: () => answer('accept'),
     decline: () => answer('decline'),
-    step: (order, to) => act('step', async () => {
+    step: (order, to) => act('step', order.id + to, async () => {
       try {
         await call('POST', `/api/orders/${order.id}/status`, { token, body: { status: to } })
       } catch (e) {
@@ -103,6 +108,7 @@ export function useRider({ id, token }: Me): Rider {
       }
       await readOrders()
     }),
-    gotIt: () => setScreen(read),
+    // Without an answer of the server, an offer that ran out is still on the screen.
+    gotIt: () => setScreen((s) => (s.offer && timeIsUp(s.offer, serverNow()) ? close(s, null) : read(s))),
   }
 }

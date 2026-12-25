@@ -32,9 +32,13 @@ export function merge(waiting: Waiting[]): Square[] {
     for (let j = out.length - 1; j > i; j--) {
       const [a, b] = [out[i], out[j]]
       if (!a || !b || !near(a, b)) continue
+      const wider = a.more === 0
       a.more += b.more + 1
       out.splice(j, 1)
-      j = out.length // it may reach further again
+      if (!wider) continue
+      // It reaches further now, also to one that was looked at before.
+      i = -1
+      break
     }
   }
   return out

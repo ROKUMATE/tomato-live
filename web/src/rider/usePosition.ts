@@ -12,7 +12,8 @@ import { hear } from './played'
 // asked: the demo sends the positions, and this only listens.
 
 const PING = 5000
-/** Said yes in this tab, so a reload doesn't explain it all again. */
+/** Which rider said yes in this tab, so a reload doesn't explain it all again. The next
+ *  one to sign in here is asked anew. */
 const SHARED = 'tomato.sharing'
 
 /** ask: nobody has tapped yet. denied: the browser gives no position. */
@@ -29,7 +30,7 @@ export interface Position {
 }
 
 export function usePosition(me: Me, played: boolean): Position {
-  const [sharing, setSharing] = useState<Sharing>(() => (played || saidYes() ? 'on' : 'ask'))
+  const [sharing, setSharing] = useState<Sharing>(() => (played || saidYes(me.id) ? 'on' : 'ask'))
   const [trail, setTrail] = useState<Seen[]>([])
   const [sent, setSent] = useState<number | null>(null)
   const [storeDown, setStoreDown] = useState(false)
@@ -66,8 +67,10 @@ export function usePosition(me: Me, played: boolean): Position {
       const timer = setTimeout(() => setSharing('denied'))
       return () => clearTimeout(timer)
     }
+    let had = false // a position, since the browser was asked
     const watch = navigator.geolocation.watchPosition(
       ({ coords }) => {
+        had = true
         const first = !here.current
         here.current = { lat: coords.latitude, lng: coords.longitude }
         if (first) void send()
@@ -75,8 +78,8 @@ export function usePosition(me: Me, played: boolean): Position {
       (e) => {
         // Without any position so far there is nothing to wait for. Later, a tunnel is no
         // reason to give up. But an old position must not keep the rider online.
-        if (e.code === e.PERMISSION_DENIED || !here.current) {
-          sayYes(false)
+        if (e.code === e.PERMISSION_DENIED || !had) {
+          sayYes(null)
           setSharing('denied')
         }
         here.current = null
@@ -92,24 +95,24 @@ export function usePosition(me: Me, played: boolean): Position {
   }, [on, send, tries])
 
   const share = useCallback(() => {
-    sayYes(true)
+    sayYes(id)
     setSharing('on')
     setTries((n) => n + 1) // asks the browser anew
-  }, [])
+  }, [id])
   return { sharing, trail, sent, storeDown, share }
 }
 
-function saidYes(): boolean {
+function saidYes(id: string): boolean {
   try {
-    return sessionStorage.getItem(SHARED) !== null
+    return sessionStorage.getItem(SHARED) === id
   } catch {
     return false
   }
 }
 
-function sayYes(yes: boolean): void {
+function sayYes(id: string | null): void {
   try {
-    if (yes) sessionStorage.setItem(SHARED, '1')
+    if (id !== null) sessionStorage.setItem(SHARED, id)
     else sessionStorage.removeItem(SHARED)
   } catch {
     // Then it is explained again after a reload.

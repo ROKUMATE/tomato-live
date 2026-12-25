@@ -1,4 +1,4 @@
-import { type ReactNode, useEffect } from 'react'
+import { type ReactNode, useEffect, useState } from 'react'
 import { call } from '../api/client'
 import { isPlayed } from '../api/session'
 import type { Offer, Order } from '../api/types'
@@ -59,6 +59,7 @@ function Explain({ share }: { share: () => void }) {
 function Working({ me, played, position }: { me: Me; played: boolean; position: Position }) {
   const rider = useRider(me)
   const now = useNow()
+  const waited = useWaited(OFFLINE)
   const { screen, orders, polled } = rider
   const first = orders?.[0]
   // A list has no ETA.
@@ -67,13 +68,15 @@ function Working({ me, played, position }: { me: Me; played: boolean; position: 
   })
   if (useSignedOut('/rider', polled.error)) return null
 
-  const silent = position.sent !== null && now - position.sent > OFFLINE
+  const silent = position.sent === null ? waited : now - position.sent > OFFLINE
   const cut = polled.error !== null
   const header = cut
     ? polled.at > 0 ? `No connection. Last answer at ${clock(polled.at)}` : 'No connection'
-    : silent
-      ? 'No position for 60 seconds'
-      : position.sent === null ? 'Connecting' : `Online, position sent ${Math.max(0, Math.round((now - position.sent) / 1000))} s ago`
+    : position.storeDown
+      ? 'Positions don’t arrive. The fault is on our side'
+      : silent
+        ? 'No position for 60 seconds'
+        : position.sent === null ? 'Connecting' : `Online, position sent ${Math.max(0, Math.round((now - position.sent) / 1000))} s ago`
 
   // Between two answers of the server, its clock decides.
   const { offer } = screen
@@ -99,6 +102,10 @@ function Working({ me, played, position }: { me: Me; played: boolean; position: 
       />
     )
   }
+  const shown = orders && first && live.data?.id === first.id ? [{ ...first, eta_at: live.data.eta_at }, ...orders.slice(1)] : (orders ?? [])
+  const trip = tripOf(shown, position.trail.at(-1) ?? null)
+  // Without the location store the rest still works, and somebody waits for this order.
+  if (trip) return <TripScreen trip={trip} rider={rider} header={header} trail={position.trail} old={silent} />
   if (position.storeDown) {
     return (
       <Words
@@ -108,9 +115,16 @@ function Working({ me, played, position }: { me: Me; played: boolean; position: 
       />
     )
   }
-  const shown = orders && first && live.data?.id === first.id ? [{ ...first, eta_at: live.data.eta_at }, ...orders.slice(1)] : (orders ?? [])
-  const trip = tripOf(shown, position.trail.at(-1) ?? null)
-  if (trip) return <TripScreen trip={trip} rider={rider} header={header} trail={position.trail} old={silent} />
+  if (!orders && cut) {
+    return (
+      <Words
+        header={header}
+        title="No answer from the server"
+        text="We try again every second. Orders that you carry stay yours."
+        action={<Button size={112} onClick={() => void polled.again()}>Try now</Button>}
+      />
+    )
+  }
   if (silent) {
     return (
       <Words
@@ -125,18 +139,18 @@ function Working({ me, played, position }: { me: Me; played: boolean; position: 
       />
     )
   }
-  if (!orders && cut) {
-    return (
-      <Words
-        header={header}
-        title="No answer from the server"
-        text="We try again every second. Orders that you carry stay yours."
-        action={<Button size={112} onClick={() => void polled.again()}>Try now</Button>}
-      />
-    )
-  }
   if (!orders || position.sent === null) return <Loading />
   return <Words header={header} title="No offers now" text="Keep this page open. A new offer fills the screen and stays for 30 seconds." />
+}
+
+/** True once this has been on the screen for so long. */
+function useWaited(ms: number): boolean {
+  const [waited, setWaited] = useState(false)
+  useEffect(() => {
+    const timer = setTimeout(() => setWaited(true), ms)
+    return () => clearTimeout(timer)
+  }, [ms])
+  return waited
 }
 
 /** Phone width, also on a desktop, with the button in reach of a thumb. */

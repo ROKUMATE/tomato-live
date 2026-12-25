@@ -258,7 +258,10 @@ export class Demo {
     void this.ask<Order>('customer', 'GET', `/api/orders/${order}`, customer).then((read) => {
       if (!this.state.order) this.changed({ order: read })
       this.early.splice(0).forEach((event) => this.hear(event))
-    }, () => undefined)
+    }, () => {
+      // Asleep, nothing else asks, so nobody would find out that the server is gone.
+      if (this.state.asleep && !this.state.order) this.set({ cut: true })
+    })
     this.stream = followStream<TrackEvent>({
       path: `/api/orders/${order}/track`,
       token: customer,

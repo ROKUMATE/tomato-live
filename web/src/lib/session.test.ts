@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { isPlayed, pageFor, signOut, takeTokenFromAddress, token, whoIs } from '../api/session'
+import { isPlayed, pageFor, signIn, signOut, takeTokenFromAddress, token, whoIs } from '../api/session'
 import { pageOf, returnPath } from './router'
 
 beforeEach(() => signOut())
@@ -36,6 +36,10 @@ describe('a page that the demo opens', () => {
     history.replaceState(null, '', pageFor('/rider', 'a.b.c', true))
     takeTokenFromAddress()
     signOut()
+    expect(isPlayed()).toBe(false)
+    history.replaceState(null, '', pageFor('/rider', 'a.b.c', true))
+    takeTokenFromAddress()
+    signIn('d.e.f') // on the login page, without signing out
     expect(isPlayed()).toBe(false)
   })
 })

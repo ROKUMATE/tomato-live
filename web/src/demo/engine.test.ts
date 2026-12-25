@@ -249,6 +249,17 @@ it('says so when the server is gone, and goes on when it is back', async () => {
   expect(demo.turn?.action).toBe('pay')
 })
 
+it('says so when it is opened after a break and the server is gone', async () => {
+  server.down = true
+  await run(session({ active: START - IDLE - 1000 }))
+  expect(demo.get()).toMatchObject({ order: null, asleep: true, cut: true })
+  server.down = false
+  demo.wake()
+  await wait(1500)
+  expect(demo.get()).toMatchObject({ asleep: false, cut: false })
+  expect(demo.turn?.action).toBe('pay')
+})
+
 it('shows a rider whom the stream names before the order is read', async () => {
   const taken: Order = { ...server.order, status: 'READY', payment_status: 'PAID', rider_id: 'b', rider: { id: 'b', lat: 12.965, lng: 77.645, updated_at: new Date(START).toISOString(), stale: false } }
   server.order = taken

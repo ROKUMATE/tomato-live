@@ -14,7 +14,7 @@ import { RedBanner } from '../ui/Red'
 import { CustomerColumn, OpsColumn, RestaurantColumn, RiderColumn } from './Columns'
 import { Demo, type State } from './engine'
 import { create, forget, read, type Session } from './session'
-import { FOCUS, follow, newest, type Role, ROLES, type Stage, stageOf, STAGES, summaryOf, type Tab } from './stage'
+import { FOCUS, follow, newest, reachedOf, type Role, ROLES, type Stage, stageOf, STAGES, summaryOf, type Tab } from './stage'
 
 const NAME: Record<Role, string> = { customer: 'Customer', restaurant: 'Restaurant', rider: 'Rider', ops: 'Ops' }
 export const LINK = 'inline-flex min-h-11 items-center font-bold underline decoration-2 underline-offset-[5px] cursor-pointer whitespace-nowrap'
@@ -128,8 +128,21 @@ function Running({ demo, again }: { demo: Demo; again: () => void }) {
   }, [demo])
   const order = newest(state.order, state.board)
   if (state.over) return <Over again={again} />
-  if (!order) return <Starting signedIn />
+  if (!order) return state.cut ? <NoAnswer demo={demo} /> : <Starting signedIn />
   return <Live demo={demo} state={state} order={order} again={again} />
+}
+
+/** After a reload, before the order is here. */
+function NoAnswer({ demo }: { demo: Demo }) {
+  useTitle('Demo · Tomato')
+  return (
+    <Column>
+      <Message title="No answer from the server" text="Nothing is lost. The order goes on from here when it answers.">
+        <Button onClick={() => demo.wake()}>Try again</Button>
+        <button type="button" className={`${LINK} text-17`} onClick={() => end(demo)}>End demo</button>
+      </Message>
+    </Column>
+  )
 }
 
 function Over({ again }: { again: () => void }) {
@@ -185,7 +198,7 @@ function Live({ demo, state, order, again }: { demo: Demo; state: State; order: 
               titleClass="text-22 leading-7"
               className="px-[18px] py-2.5"
             />
-          ) : <Stages stage={stage} cancelled={cancelled} />}
+          ) : <Stages stage={reachedOf(order)} cancelled={cancelled} />}
         </div>
         {!done && !cancelled && !state.cut && !state.asleep && (
           <Button kind="ink-line" className="whitespace-nowrap not-wide:order-2" onClick={() => demo.play(!state.playing)}>

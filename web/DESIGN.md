@@ -321,7 +321,7 @@ Not drawn:
 | Share your position (not drawn) | first visit. It says why, and only "Go online" makes the browser ask |
 | An offer that goes with the order they have (not drawn) | `batched_with` on the offer: one more line |
 | Two pickups (not drawn) | two own orders READY |
-| Positions don't arrive (not drawn) | `LOCATION_STORE_UNAVAILABLE`: the fault is ours, not the phone's |
+| Positions don't arrive (not drawn) | `LOCATION_STORE_UNAVAILABLE`: the fault is ours, not the phone's. With an order the trip stays, and only the line on top says so |
 | No answer from the server (not drawn) | nothing has loaded, "Try now" |
 
 - `GET /api/riders/{id}/offers` every second: `offer_id`, `expires_at`, `distance_m`, `pickup`, `dropoff`, `batched_with`.

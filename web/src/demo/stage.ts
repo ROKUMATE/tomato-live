@@ -27,6 +27,12 @@ export function stageOf(order: Known): Stage {
   }
 }
 
+/** How far an order got, also when it was cancelled on the way. */
+export function reachedOf(order: Known & Pick<Order, 'accepted_at' | 'ready_at' | 'rider_assigned_at' | 'picked_up_at'>): Stage {
+  if (order.status !== 'CANCELLED') return stageOf(order)
+  return order.picked_up_at ? 4 : order.rider_assigned_at ? 3 : order.ready_at ? 2 : order.accepted_at ? 1 : 0
+}
+
 /** The two answers about an order can be some ms apart. The one that is further is right. */
 export function newest(a: Order | null, b: Order | null): Order | null {
   if (!a || !b) return a ?? b

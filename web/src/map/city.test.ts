@@ -21,6 +21,10 @@ describe('red squares', () => {
     expect(short(merge([at('a', 100, 100, 9), at('b', 105, 100, 6), at('c', 155, 100, 3)]))).toEqual(['9+2'])
     expect(short(merge([at('c', 155, 100, 7), at('a', 100, 100, 9), at('b', 105, 100, 6)]))).toEqual(['9+2'])
   })
+  it('take in one with a longer wait, when they get wider only later', () => {
+    // d joins c. That makes c reach b, and b then reaches a.
+    expect(short(merge([at('a', 100, 100, 9), at('b', 60, 100, 8), at('c', 20, 100, 7), at('d', 10, 100, 6)]))).toEqual(['9+3'])
+  })
   it('never lose anybody, and none of them touch', () => {
     let seed = 7
     const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647
