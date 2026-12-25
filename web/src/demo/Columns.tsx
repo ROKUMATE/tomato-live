@@ -57,7 +57,7 @@ export function RestaurantColumn(props: Props) {
       <Big words={restaurantWords(state.board && order.status === board.status ? { ...order, ...board } : order, now)} />
       <h3 className="mt-3 mb-1 text-24 font-bold">Order {codeOf(order.id)}</h3>
       <Items order={order} />
-      <div className="mt-3">
+      <div className="@container mt-3">
         <Steps order={order} />
       </div>
       <Foot {...props} role="restaurant" href={pageFor('/restaurant', demo.session.restaurant)} />
@@ -77,7 +77,7 @@ export function RiderColumn(props: Props) {
         <>
           <section aria-label="New offer" className="relative -mx-4 mt-0.5 h-[188px] flex-none bg-tomato px-4 pt-3.5 text-white">
             <div role="timer" aria-label={`${secondsLeft(open, now)} seconds left`} className="flex items-end gap-1.5">
-              <span className="-ml-0.5 text-160 font-bold tracking-[-0.04em]">{secondsLeft(open, now)}</span>
+              <span className="-ml-0.5 text-160 font-bold tracking-[-0.04em] not-wide:desk:text-128">{secondsLeft(open, now)}</span>
               <span className="text-26 leading-8 font-bold">seconds</span>
             </div>
             <p className="mt-1.5 text-20 leading-[25px] font-bold">New offer</p>
@@ -150,7 +150,7 @@ function Big({ words: { number, unit, word, lead, second } }: { words: Words }) 
           <span className="text-48 font-bold tracking-[-0.02em]">{word}</span>
         ) : (
           <>
-            <span className="-ml-0.5 text-160 font-bold tracking-[-0.04em]">{number}</span>
+            <span className="-ml-0.5 text-160 font-bold tracking-[-0.04em] not-wide:desk:text-128">{number}</span>
             {unit && <span className="text-30 leading-[26px] font-bold">{unit}</span>}
           </>
         )}

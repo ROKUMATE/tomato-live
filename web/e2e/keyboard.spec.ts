@@ -51,7 +51,7 @@ test('a restaurant marks food ready and cancels, and Enter twice cancels nothing
 
 test('ops moves the map with the keyboard', async ({ page }) => {
   await openPage(page, find('ops', 'busy'))
-  const squares = () => page.getByRole('region', { name: 'Map' }).getAttribute('data-squares')
+  const squares = () => page.locator('section[aria-label=Map]').getAttribute('data-squares')
   await expect.poll(squares).not.toBeNull()
   const before = await squares()
   expect(before).toContain('+')
