@@ -19,6 +19,8 @@ const GLIDE = 5000
 /** Further than this is a jump, for a rider who was silent for a while. */
 const JUMP = 1000
 const CAMERA = 600
+/** From the frame to the middle of the arrow. */
+const ARROW = 22
 /** Without tiles for this long, the list takes the map's place. */
 const TILES_WAIT = 5000
 /** How often to ask for the tiles again after that. */
@@ -186,18 +188,19 @@ export class Engine {
     return innerWidth >= DESKTOP
   }
 
-  /** The camera that shows everybody. Without the rider, when they are too far away. */
+  /** The camera that shows everybody. A rider who is too far away for zoom 11 gets an
+   *  arrow, and the camera stays with the other two. */
   private fit(animate: boolean): void {
     if (this.host.clientWidth === 0) return // hidden
     const { door, restaurant, trail } = this.scene
     const rider = trail.at(-1)
-    const camera = (points: Point[]) => {
+    const camera = (points: Point[], maxZoom = MAX_ZOOM) => {
       const bounds = new LngLatBounds()
       for (const p of points) bounds.extend([p.lng, p.lat])
-      return this.map.cameraForBounds(bounds, { padding: padding(this.size, this.desktop), maxZoom: MAX_ZOOM })
+      return this.map.cameraForBounds(bounds, { padding: padding(this.size, this.desktop), maxZoom })
     }
-    const all = rider ? camera([door, restaurant, rider]) : undefined
-    const best = all && (all.zoom ?? 0) >= MIN_ZOOM ? all : camera([door, restaurant])
+    const all = camera(rider ? [door, restaurant, rider] : [door, restaurant])
+    const best = all && (all.zoom ?? 0) >= MIN_ZOOM ? all : camera([door, restaurant], MIN_ZOOM)
     if (!best) return
     if (animate && !this.still.matches) this.map.easeTo({ ...best, duration: CAMERA, easing: (t) => 1 - (1 - t) ** 3 })
     else this.map.jumpTo(best)
@@ -230,6 +233,12 @@ export class Engine {
     return { door: doorPin, rider, restaurant: ring }
   }
 
+  /** 8 px inside the edge, like everything else, so that all of the arrow shows. */
+  private arrowTo(disc: Spot) {
+    const { x, y, w, h } = frame(this.size, this.desktop)
+    return arrowAt(disc, { x: x + ARROW, y: y + ARROW, w: w - 2 * ARROW, h: h - 2 * ARROW })
+  }
+
   private meeting(disc: Spot | null): 'door' | 'restaurant' | null {
     if (!disc) return null
     if (far(disc, this.map.project(this.scene.door)) < AT_DOOR) return 'door'
@@ -243,7 +252,7 @@ export class Engine {
     const disc = target ?? (this.at && this.map.project(this.at))
     this.near = this.meeting(disc)
     const f = frame(this.size, this.desktop)
-    const spot = disc && this.near === null && (disc.x < f.x || disc.x > f.x + f.w || disc.y < f.y || disc.y > f.y + f.h) ? arrowAt(disc, f) : null
+    const spot = disc && this.near === null && (disc.x < f.x || disc.x > f.x + f.w || disc.y < f.y || disc.y > f.y + f.h) ? this.arrowTo(disc) : null
     this.outside = spot !== null && this.map.getZoom() <= MIN_ZOOM + 0.01
     const pins = this.pins(this.outside ? (spot?.at ?? null) : disc)
     const order = [pins.door, pins.rider, pins.restaurant].filter((p): p is Pin => p !== null)
@@ -262,7 +271,7 @@ export class Engine {
     const disc = this.at && this.map.project(this.at)
     // The disc can leave the ring before the glide is over.
     if (this.near && this.meeting(disc) !== this.near) this.near = null
-    const edge = this.outside && disc ? arrowAt(disc, frame(this.size, this.desktop)) : null
+    const edge = this.outside && disc ? this.arrowTo(disc) : null
     const pins = this.pins(edge?.at ?? disc)
     const move = (el: HTMLElement | SVGElement, { x, y }: Spot, turn = '') => {
       el.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)${turn}`

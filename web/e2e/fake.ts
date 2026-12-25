@@ -44,6 +44,8 @@ export interface Fake {
   read?: (route: Route) => Promise<void>
   support?: (route: Route) => Promise<void>
   tiles?: TileMode
+  /** NOW when left out. */
+  now?: number
 }
 
 export const date = { Date: new Date(NOW).toUTCString() }
@@ -64,7 +66,9 @@ export const ANSWER: SupportAnswer = {
 
 /** Opens the tracking page on a made-up order, with its clock at NOW. */
 export async function open(page: Page, fake: Fake): Promise<void> {
-  await page.clock.setFixedTime(NOW)
+  const now = fake.now ?? NOW
+  const date = { Date: new Date(now).toUTCString() }
+  await page.clock.setFixedTime(now)
   await tiles(page, fake.tiles ?? tileMode())
   // Like the server's: the snapshot is older than what follows it.
   const events = [{ ...eventOf(fake.order), rider: (fake.events?.[0] ?? fake.order).rider }, ...(fake.events ?? [])]

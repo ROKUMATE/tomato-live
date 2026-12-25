@@ -97,8 +97,8 @@ export function OrderMap({ order, mark, seen, trail, visible, onTiles }: Props) 
         <Placed of={rider}>
           <div className="not-group-data-near:desk:scale-110"><Disc kind={mark ?? 'old'} /></div>
         </Placed>
-        <div ref={arrow} className={PIN}>
-          <svg width="28" height="28" viewBox="-14 -14 28 28" className="-mt-3.5 -ml-3.5 block">
+        <div ref={arrow} data-arrow className={PIN}>
+          <svg width="28" height="28" viewBox="-14 -14 28 28" className="absolute -top-3.5 -left-3.5">
             <path d="M0 -12 L12 10 H-12 Z" className="fill-ink" />
           </svg>
         </div>
