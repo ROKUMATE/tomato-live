@@ -32,6 +32,15 @@ Backend for a food-delivery dispatcher, in Go. One binary; Postgres holds the tr
 Also: `make generate` (sqlc), `make down`, `make logs`.
 Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` together to run the tests without Docker.
 
+## Laptop
+
+The laptop overheats at full load, so the heavy checks run on GitHub.
+
+- Here, run only the tests of what changed: `go test -race ./changed/package -run Name`, `make web-test`, or one Playwright file (`make web-e2e ARGS=home.spec.ts`). Also `make lint`.
+- Never here, unless the user asks: `make test`, `make race`, `make contract`, `make sim`, `make prod`, `test/deploy/run.sh`, or all of `make web-e2e`. CI runs them (`.github/workflows/ci.yml`). The race suite 20 times and the big simulation are in `heavy.yml`, started by hand: `gh workflow run heavy.yml --ref BRANCH`.
+- One heavy command at a time. Run `make down` when the server isn't needed.
+- Collect fixes and push once, not after each fix.
+
 ## Hard rules
 
 - Dispatch never runs inside an HTTP handler. Handlers write a `dispatch_jobs` row; workers do the rest.
@@ -56,7 +65,7 @@ Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` together to run the tests without D
 
 ## Done means
 
-- Tests written, and passing with `-race`.
+- Tests written, and passing with `-race` in CI.
 - `internal/httpapi/openapi.yaml` updated (a test fails if a route is missing).
 - `CONTEXT.md` rewritten to match reality.
 - Committed with conventional commit messages, and the branch pushed.
@@ -68,11 +77,11 @@ Every step ends with a STEP REPORT printed in the chat:
 1. Repo URL, branch, commit SHA.
 2. CI run URL and result.
 3. Each requirement, with the test that proves it.
-4. The real last 30 lines of `make test` and of `make lint`.
+4. The real last 30 lines of `make test` and of `make lint`, taken from the CI logs (jobs `test` and `lint`), saying so.
 5. Anything skipped or different from `ARCHITECTURE.md`, and why.
 6. Known problems.
 
-Never write "passing" for something you did not run.
+Never write "passing" for something that did not run, here or in CI.
 
 ## Finishing a step
 

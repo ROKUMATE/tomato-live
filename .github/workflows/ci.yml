@@ -1,6 +1,11 @@
 name: CI
 
-on: push
+# A push that only touches documents or the pictures of the pages runs nothing.
+on:
+  push:
+    paths-ignore:
+      - "**.md"
+      - "web/screenshots/**"
 
 permissions:
   contents: read

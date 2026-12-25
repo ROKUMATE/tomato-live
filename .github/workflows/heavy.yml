@@ -1,0 +1,56 @@
+# The checks that are too heavy for a laptop. Started by hand:
+#   gh workflow run heavy.yml --ref BRANCH
+name: Heavy
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  race:
+    runs-on: ubuntu-latest
+    # go test itself stops after 30 minutes (Makefile).
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        flags: ["on", "off"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: {go-version-file: go.mod}
+      - run: make race RACE_COUNT=20 FLAGS=${{ matrix.flags }}
+
+  # The judges' load, twice on the same database: what the first run leaves over must
+  # not matter to the second.
+  sim:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      ARGS: --riders 100 --orders 300
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with: {go-version-file: go.mod}
+      - id: dev
+        run: make dev
+      - name: First run
+        run: make sim ARGS="$ARGS"
+      - name: Second run, same database
+        if: ${{ !cancelled() && steps.dev.outcome == 'success' }}
+        run: make sim ARGS="$ARGS"
+      - name: Invariants
+        if: ${{ !cancelled() && steps.dev.outcome == 'success' }}
+        run: |
+          psql() { docker compose exec -T postgres sh -c 'psql -X -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" "$@"' psql "$@"; }
+          # No violation in an empty database proves nothing, so show what was checked.
+          psql -c "SELECT (SELECT count(*) FROM orders) AS orders, (SELECT count(*) FROM offers) AS offers,
+                   (SELECT count(*) FROM offers WHERE status = 'ACCEPTED') AS accepted,
+                   (SELECT deadlocks FROM pg_stat_database WHERE datname = current_database()) AS deadlocks"
+          [ "$(psql -At -c 'SELECT count(*) FROM orders')" -ge 600 ]
+          violations=$(psql -At < test/race/invariants.sql)
+          echo "violations: ${violations:-none}"
+          [ -z "$violations" ]
+      - if: failure()
+        run: docker compose logs --tail 500

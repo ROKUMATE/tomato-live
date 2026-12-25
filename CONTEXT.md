@@ -4,7 +4,7 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons), 7 (deployment) and 8 (rate limits, batching, surge) are merged. Step 9 (frontend) is on branch `step-9-frontend`: the design (`web/DESIGN.md`), the API for it, the foundation, tracking and home are done. Rider, restaurant, ops and demo pages come next. Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
+Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons), 7 (deployment) and 8 (rate limits, batching, surge) are merged. Step 9 part one is merged into `main`: the design of the frontend (`web/DESIGN.md`), the API for it, the foundation, tracking and home. Rider, restaurant, ops and demo pages come next, on branch `step-9c-screens`. Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
 
 Working:
 - Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
@@ -26,7 +26,7 @@ Working:
 - **API for the pages**: names, `stops_before` and step times on orders and events, `?status=`, `GET /api/ops/riders`, and the role `viewer` (ARCHITECTURE sections 8 and 12). `TestViewerMayOnlyRead` in `internal/httpapi/viewer_test.go` tries every route with a viewer's token.
 - **Pages** (`web/`, `web/web.go`, `internal/httpapi/pages.go`). `src/api/stream.ts` follows an order with fetch, `src/tracking/view.ts` says what the page says, `src/map/engine.ts` moves pins and plates outside React, `src/map/place.ts` decides which plate goes where, `src/demo/script.ts` plays the home page's demo.
 - **Browser tests** (`web/e2e`): `states.ts` is the table of all states with the canvas's data, used for the checks and for the pictures in `web/screenshots`. `tracking.spec.ts` and `home.spec.ts` need a real server.
-- CI: the pages (types up to date, lint, unit tests, build, Playwright with stubbed tiles), lint, shellcheck, sqlc check, tests with `-race`, the race suite 3 times with the flags on and off, build, `make dev`, a short simulation, `make contract`, the demos, and the production stack with `make contract` through Caddy.
+- CI: the pages (types up to date, lint, unit tests, build, Playwright with stubbed tiles), lint, shellcheck, sqlc check, tests with `-race`, the race suite 3 times with the flags on and off (20 times and the big simulation: `heavy.yml`, by hand), build, `make dev`, a short simulation, `make contract`, the demos, and the production stack with `make contract` through Caddy.
 
 ## Only a real server can prove
 
@@ -124,6 +124,7 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **Lists** use `limit` and an opaque `cursor`, and need a token.
 - **Register:** restaurants must send `location`. Admins come only from `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
 - **`RequireRole` does not imply admin**; `RequireOwner` and `RequireSelf` let admins through.
+- **Heavy checks run on GitHub, not on the laptop**, which overheats (CLAUDE.md "Laptop"). A push of only `.md` files or `web/screenshots` runs no CI.
 - **Run `make race` with nothing else running.** Next to the contract tests, `TestWorkerDiesAfterLeasing` once missed its 1.7s (1 of 20). Alone it passes 20 of 20. With 14 busy loops, `main` and step 9 had the same median times, and one miss in 80 runs of each test on step 9, none on `main`.
 - **The main race must also pass on a small CI runner.** It failed there with the invariants intact: with `-race` on 2 slow CPUs, pings took over 1s (503) and dispatch ticks over 5s (the lease). So `make test` runs `test/race` last and by itself, riders in that test poll every 100–200ms and ping every 5s, and its lease is 30s. A 5xx or a logged error still fails it. To reproduce a slow runner, pin Postgres, Redis and the test binary to one CPU with `docker run --cpuset-cpus`.
 - **A job goes as soon as its order is found finished**, also in the offer and retry steps, not only in settle. Before, an order cancelled in the middle of a tick left its job until the lease ended. `TestOrderFinishedDuringATick`.

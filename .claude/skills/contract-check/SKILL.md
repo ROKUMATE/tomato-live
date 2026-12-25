@@ -7,10 +7,21 @@ description: Run the black-box contract tests against a running server and repor
 
 Checks a running server the way the judges will: over HTTP only.
 
-## Run
+## Without a named server: CI's result
 
-1. Pick the target. `BASE_URL` defaults to `http://localhost:8080`. If the user names a deployment, use that.
-2. Check it is up: `curl -fsS "$BASE_URL/readyz"`. If it isn't, and the target is localhost, run `make dev`. If it still isn't, stop and say so. Don't report results for a server you couldn't reach.
+The laptop overheats (CLAUDE.md "Laptop"), and CI already runs `make contract` on every push, in the jobs `build` and `production`. Use that:
+
+```sh
+gh run list --workflow ci.yml --commit "$(git rev-parse HEAD)"
+gh run view ID --log | grep -E '^(build|production)\b.*(--- (PASS|FAIL|SKIP)|ORDERS|RESULT)'
+```
+
+A push of only documents or pictures has no run. Then take the last run before it, and say which commit it tested. Without a run for the code, say so; don't run the tests here instead. Then write the report below, with the run's address in place of the target URL.
+
+## With a server that the user names
+
+1. The target is that server.
+2. Check it is up: `curl -fsS "$BASE_URL/readyz"`. If it isn't, and the user asked for a server here, run `make dev`. If it still isn't, stop and say so. Don't report results for a server you couldn't reach.
    Check that it is ours: `/healthz` must answer `{"status":"ok","version":"<commit>"}`, and the version tells you which code you are testing. Something else may be on port 8080; then use `APP_PORT=18080 make dev`.
    The target needs `EVAL_MODE=true`, `MOCK_PAYMENTS=true`, and `WEBHOOK_SECRET` as in the brief (or pass the same `WEBHOOK_SECRET` to `make contract`).
 3. Run `make contract BASE_URL=<target>` and keep the full output. It takes about two minutes. The three `Bonus_...` tests need `RATE_LIMIT`, `BATCHING` and `SURGE` on, which is the default. G2 runs the simulator first, and then M3, M4 and M5 wait for the brief's real 30 and 60 seconds, and for a quiet stream.
