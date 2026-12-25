@@ -22,6 +22,7 @@ export function signIn(value: string): void {
 
 export function signOut(): void {
   kept = null
+  setPlayed(false)
   try {
     sessionStorage.removeItem(KEY)
   } catch {
@@ -29,15 +30,53 @@ export function signOut(): void {
   }
 }
 
+export type Role = 'customer' | 'restaurant' | 'rider' | 'admin' | 'viewer'
+
+/** Who a token belongs to. Only to choose what to show: the server checks every call. */
+export function whoIs(value: string): { id: string; role: Role } | null {
+  try {
+    const claims = JSON.parse(atob((value.split('.')[1] ?? '').replaceAll('-', '+').replaceAll('_', '/'))) as { sub?: unknown; role?: unknown }
+    return typeof claims.sub === 'string' && typeof claims.role === 'string' ? { id: claims.sub, role: claims.role as Role } : null
+  } catch {
+    return null
+  }
+}
+
+// A rider's page that the demo has opened. The demo sends the positions, so that page
+// must never ask for the browser's.
+const PLAYED = 'tomato.played'
+
+export function isPlayed(): boolean {
+  try {
+    return sessionStorage.getItem(PLAYED) !== null
+  } catch {
+    return false
+  }
+}
+
+function setPlayed(yes: boolean): void {
+  try {
+    if (yes) sessionStorage.setItem(PLAYED, '1')
+    else sessionStorage.removeItem(PLAYED)
+  } catch {
+    // Then it asks before it uses a position, as for everybody.
+  }
+}
+
+/** The address of a page for somebody. The fragment stays in the browser. */
+export const pageFor = (path: string, value: string, played = false): string => `${path}#t=${value}${played ? '&by=demo' : ''}`
+
 /**
  * Takes the token out of /orders/{id}#t=… and out of the address, before anything can
  * copy it. A fragment never leaves the browser, so no log has it either.
  */
 export function takeTokenFromAddress(): boolean {
-  const value = new URLSearchParams(location.hash.slice(1)).get('t')
+  const fragment = new URLSearchParams(location.hash.slice(1))
+  const value = fragment.get('t')
   if (value === null) return false
   history.replaceState(history.state, '', location.pathname + location.search)
   if (value === '') return false
   signIn(value)
+  setPlayed(fragment.get('by') === 'demo')
   return true
 }

@@ -13,14 +13,14 @@ export function Column({ children, label }: { children: ReactNode; label?: strin
 
 interface MessageProps {
   title: string
-  size?: 52 | 60 | 76
+  size?: 52 | 60 | 64 | 76
   /** Bold, under the title. */
   lead?: string | null
   text?: ReactNode
   children?: ReactNode
 }
 
-const TITLE = { 52: 'text-52', 60: 'text-60', 76: 'text-76' }
+const TITLE = { 52: 'text-52', 60: 'text-60', 64: 'text-64', 76: 'text-76' }
 
 /** Words where the big number would be. */
 export function Message({ title, size = 52, lead, text, children }: MessageProps) {
