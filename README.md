@@ -2,7 +2,7 @@
 
 Backend that assigns food orders to the nearest free rider and streams the delivery live. Go, PostgreSQL 16, Redis 7.
 
-Everything that the brief requires works: accounts, orders, payments, rider locations, dispatch, live tracking and support. So do three [bonus features](#bonus-features): rate limits, batching and surge. The customer's tracking page and a home page with a live demo are there; the pages for riders, restaurants and ops are not. See [CONTEXT.md](CONTEXT.md).
+Everything that the brief requires works: accounts, orders, payments, rider locations, dispatch, live tracking and support. So do three [bonus features](#bonus-features): rate limits, batching and surge. There are pages for customers, riders, restaurants and ops, and `/demo` shows all four next to each other, following one order. See [CONTEXT.md](CONTEXT.md).
 
 ## Run it
 

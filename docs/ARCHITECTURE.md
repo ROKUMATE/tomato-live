@@ -53,7 +53,7 @@ One Go binary, clear modules. Postgres holds the truth. Redis holds only what ca
 **Go stack:** Go (latest stable), chi, pgx v5, sqlc, goose migrations, go-redis v9, golang-jwt v5, slog, testcontainers-go.
 **Web:** Vite, React, TypeScript, Tailwind, TanStack Query, MapLibre GL with OpenFreeMap tiles (no API key).
 
-**Pages** (`httpapi/pages.go`). Only `/`, `/login`, `/demo`, `/rider`, `/restaurant`, `/ops` and `/orders/{id}` return HTML. Every other unknown path keeps the JSON 404. Files with a hash in their name are cached for a year, `index.html` never. A `Content-Security-Policy` allows our own server and the tiles, nothing else. A binary that was built without Node has no pages and says so in its log. The token lives in `sessionStorage`; a link can bring one in its fragment (`#t=…`), which never reaches a server and is removed from the address at once.
+**Pages** (`httpapi/pages.go`). Only `/`, `/login`, `/demo`, `/rider`, `/restaurant`, `/ops` and `/orders/{id}` return HTML. Every other unknown path keeps the JSON 404. Files with a hash in their name are cached for a year, `index.html` never. A `Content-Security-Policy` allows our own server and the tiles, nothing else. A binary that was built without Node has no pages and says so in its log. The token lives in `sessionStorage`; a link can bring one in its fragment (`#t=…`), which never reaches a server and is removed from the address at once. `/demo` keeps its tokens there too, creates its accounts through `/api/eval/actors` and `/api/eval/viewer`, and plays its riders from the visitor's tab.
 
 ## 3. Repository layout
 
@@ -306,6 +306,7 @@ Test vector, secret `whsec_aiopen_r2_test`, `t=1700000000`, body `{"id":"evt_1"}
 - **Checker** (`check.go`). It throws a text away that has a number or a unit of time outside the placeholders, an unknown placeholder, or a word for a status that isn't the real one, in English, Hindi and Hinglish. The same goes for the real status next to "not" or "will be", for "that is not true", for "on time" about an order that is late or running late, for an ETA of an order that nobody has accepted yet, and for an answer to "where?" without `{{status}}` or to "why?" without `{{delay_reason}}`. It also throws away every offer of something that nobody here does: updates, notifications, calls, refunds, compensation, or a person who takes over (`promise.go`). It is strict on purpose: a wrong rejection costs only a nicer sentence.
 - **The facts are read again after the model has answered**, and the text is checked against those. The order may have moved on in the meantime.
 - **Template.** After a rejected text, a timeout (8s for everything), a provider error, more than 4 rounds of tool calls, a reached limit, or without an API key, an English text made from the same facts takes over. Still a 200, with `source: "template"`.
+- **Words for the placeholders.** Hindi ones if the model wrote in Devanagari, English ones otherwise. That happens after the check, so the checker sees the same text as before.
 - **Cost.** 20 questions per user in any 60 seconds, then 429 with `Retry-After`. `LLM_DAILY_LIMIT` (500) counts the requests to the model per UTC day, before they are sent, and there are no retries that it wouldn't see. The counts are in Redis. Without Redis nobody can count, so templates answer. A question has at most 500 characters, and a reply of the model 1,024 tokens.
 - **Logs** never hold the question, the model's text or the API key. The provider's errors may quote the question, so only their HTTP status is logged.
 
@@ -323,6 +324,8 @@ Test vector, secret `whsec_aiopen_r2_test`, `t=1700000000`, body `{"id":"evt_1"}
 Each comes with its evidence ("ready at 14:02, first offer at 14:09, no free rider nearby", in UTC). An order whose food is just ready can be running late although nothing has cost time yet, because its ETA counts the way of a rider who has yet to be found. That is `NO_RIDER_AVAILABLE` too.
 
 `GET /api/ops/delays`, for admins: the late and running-late orders of the last 24 hours, paginated, with counts per main reason over all pages. An unpaid order has no promise, so it is never there.
+
+**Leftovers.** An open order that was placed over 60 minutes ago is one: nobody will finish the orders of an old test run. `?recent=true` on `/api/ops/delays` and on `GET /api/orders` leaves them out, and the order list then says how many there were (`leftovers`). Without it both answer as before. `GET /api/ops/riders` lists offline riders only for an order that is no leftover, and online riders always come first. Nothing is cancelled or deleted, and dispatch knows nothing about it.
 
 ## 11. Bonus features
 
