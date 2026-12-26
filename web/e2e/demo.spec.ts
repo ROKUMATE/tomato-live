@@ -43,9 +43,12 @@ test('one order by clicking, from the home page to the summary', async ({ page }
   await expect(summary.getByText('Rider found')).toBeVisible()
   await expect(summary.getByRole('link', { name: 'API docs' })).toHaveAttribute('href', '/docs')
   await expect(summary.getByRole('link', { name: 'GitHub repo' })).toHaveAttribute('href', /github\.com/)
-  // The last calls of all four, with their status.
-  await expect(column(page, 'Customer').getByText('GET …/track · status DELIVERED')).toBeVisible()
-  for (const name of ['Restaurant', 'Rider', 'Ops']) await expect(column(page, name).getByText(/^(GET|POST) .+ · 200$/)).toBeVisible()
+  // The last calls of all four that changed something, with their real address and status. Ops only asks.
+  await expect(column(page, 'Customer').getByText('POST /api/payments/mock/pay · 200', { exact: true })).toBeVisible()
+  const id = '[0-9a-f-]{36}'
+  await expect(column(page, 'Restaurant').getByText(new RegExp(`^POST /api/orders/${id}/status READY · 200$`))).toBeVisible()
+  await expect(column(page, 'Rider').getByText(new RegExp(`^POST /api/orders/${id}/status DELIVERED · 200$`))).toBeVisible()
+  await expect(column(page, 'Ops').getByText(/^GET .+ · 200$/)).toBeVisible()
   await summary.getByRole('button', { name: 'Start again' }).click()
   await now(page, 'Placed')
   expect(addresses.filter((u) => token.test(u))).toEqual([])

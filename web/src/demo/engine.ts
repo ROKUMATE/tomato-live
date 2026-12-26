@@ -9,7 +9,7 @@ import type { Delays, OpsRiders, Surge } from '../ops/view'
 import { close, next, NOTHING, type OnScreen, read as readNews, ROUNDING, timeIsUp } from '../rider/offer'
 import { tell } from '../rider/played'
 import { apply, finished } from '../tracking/view'
-import { placeOf, RIDE, save, type Session } from './session'
+import { placeOf, posted, RIDE, save, type Session } from './session'
 import { type Action, newest, type Role, type Stage, stageOf, turnOf, type Turn } from './stage'
 
 // Makes the calls that the four apps would make, moves the riders, and presses the
@@ -42,7 +42,7 @@ export interface State {
   /** When the riders' last answer came. */
   heard: number | null
   ops: { waiting: Order[]; riders: OpsRiders | null; delays: Delays | null; surge: Surge | null } | null
-  /** The last call of each column. */
+  /** The last call of each column that changed something, or without one the last call. */
   calls: Record<Role, string | null>
   busy: Action | null
   playing: boolean
@@ -79,7 +79,7 @@ export class Demo {
 
   constructor(session: Session) {
     this.session = session
-    this.state = { ...EMPTY, playing: session.playing, lost: session.lost }
+    this.state = { ...EMPTY, playing: session.playing, lost: session.lost, calls: { ...EMPTY.calls, ...session.posted } }
   }
 
   readonly subscribe = (f: () => void): (() => void) => {
@@ -165,6 +165,16 @@ export class Demo {
     this.set({ playing: on })
   }
 
+  /** Asking and positions come every few seconds, so they never cover a call that changed something. */
+  private say(role: Role, line: string, changing = false): void {
+    const { session } = this
+    if (changing) {
+      session.posted[role] = line
+      this.keep()
+    } else if (session.posted[role]) return
+    this.set({ calls: { ...this.state.calls, [role]: line } })
+  }
+
   /** One of the two orders is new. */
   private changed(change: Partial<State>): void {
     this.set(change)
@@ -220,7 +230,8 @@ export class Demo {
   }
 
   private async ask<T>(role: Role, method: 'GET' | 'POST', path: string, token: string, body?: unknown): Promise<T> {
-    const said = (end: string) => this.set({ calls: { ...this.state.calls, [role]: `${method} ${shorten(path, body)} · ${end}` } })
+    const changing = method === 'POST' && !path.endsWith('/location')
+    const said = (end: string) => this.say(role, changing ? posted(path, end, body) : `${method} ${shorten(path)} · ${end}`, changing)
     try {
       const answer = await call<T>(method, path, { token, body, onStatus: (status) => said(String(status)) })
       this.answered(true)
@@ -277,7 +288,7 @@ export class Demo {
   private hear(event: TrackEvent): void {
     const { state } = this
     const old = state.order ?? state.board
-    this.set({ calls: { ...state.calls, customer: `GET …/track · ${event.type}${event.type === 'status' ? ` ${event.status}` : ''}` } })
+    this.say('customer', `GET …/track · ${event.type}${event.type === 'status' ? ` ${event.status}` : ''}`)
     if (!old) {
       this.early.push(event) // the stream was faster than the order
       return
@@ -348,7 +359,7 @@ export class Demo {
     const [orders, riders, delays, surge] = await Promise.allSettled([
       openOrders(token, AbortSignal.timeout(15_000), {
         recent: true, status: 'READY',
-        onStatus: (status) => this.set({ calls: { ...this.state.calls, ops: `GET /api/orders · ${status}` } }),
+        onStatus: (status) => this.say('ops', `GET /api/orders · ${status}`),
       }),
       this.ask<OpsRiders>('ops', 'GET', '/api/ops/riders', token),
       this.ask<Delays>('ops', 'GET', '/api/ops/delays?recent=true&limit=1', token),
@@ -422,10 +433,8 @@ export class Demo {
   }
 }
 
-/** "…/status READY": the part of an address that says what it does. */
-export function shorten(path: string, body?: unknown): string {
+/** "…/offers": the part of an address that says what it does. */
+export function shorten(path: string): string {
   const plain = (path.split('?')[0] ?? path).replace(/[0-9a-f]{8}-[0-9a-f-]{27}/g, '{id}')
-  const short = /\{id\}\/.+/.test(plain) ? `…/${plain.split('/').at(-1) ?? ''}` : plain
-  const status = (body as { status?: string } | undefined)?.status
-  return status ? `${short} ${status}` : short
+  return /\{id\}\/.+/.test(plain) ? `…/${plain.split('/').at(-1) ?? ''}` : plain
 }

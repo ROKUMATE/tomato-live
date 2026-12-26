@@ -1,6 +1,7 @@
 import { ApiError, call } from '../api/client'
 import type { Actors, Order, Point } from '../api/types'
 import { between } from '../lib/geo'
+import type { Role } from './stage'
 
 // The accounts and the order of one demo. They lie in sessionStorage: a reload goes on
 // where it was, and two tabs are two demos.
@@ -49,6 +50,14 @@ export interface Session {
   playing: boolean
   /** An offer that nobody took. */
   lost: { how: 'missed' | 'takenBack'; at: number } | null
+  /** The last call of each column that changed something, for its last line. */
+  posted: Partial<Record<Role, string>>
+}
+
+/** "POST /api/orders/…/status READY · 200", with the whole address and what was sent as the status. */
+export function posted(path: string, end: string, body?: unknown): string {
+  const status = (body as { status?: string } | undefined)?.status
+  return `POST ${path}${status ? ` ${status}` : ''} · ${end}`
 }
 
 /** Creates everything. onAccounts is called when only the order is still missing. */
@@ -58,9 +67,11 @@ export async function create(onAccounts?: () => void): Promise<Session> {
   const [restaurant] = actors.restaurants
   if (!customer || !restaurant) throw new ApiError(0, 'NO_ACTORS', 'The server made no accounts')
   onAccounts?.()
+  let ordered: string | undefined
   const [order, viewer] = await Promise.all([
     call<Order>('POST', '/api/orders', {
       token: customer.token,
+      onStatus: (status) => { ordered = posted('/api/orders', String(status)) },
       headers: { 'Idempotency-Key': crypto.getRandomValues(new Uint32Array(4)).join('-') },
       body: { restaurant_id: restaurant.id, items: [{ menu_item_id: 'm1', quantity: 2 }, { menu_item_id: 'm2', quantity: 1 }], dropoff: DOOR },
     }),
@@ -73,7 +84,7 @@ export async function create(onAccounts?: () => void): Promise<Session> {
       const by = WAITING[i] ?? { lat: 0, lng: 0 }
       return { id, token, at: { lat: pickup.lat + by.lat, lng: pickup.lng + by.lng } }
     }),
-    ride: null, active: Date.now(), playing: false, lost: null,
+    ride: null, active: Date.now(), playing: false, lost: null, posted: { ...(ordered && { customer: ordered }) },
   }
   save(session)
   return session
@@ -89,7 +100,7 @@ export function placeOf(session: Session, rider: number, now: number): Point {
 export function read(): Session | null {
   try {
     const saved = JSON.parse(sessionStorage.getItem(KEY) ?? 'null') as Partial<Session> | null
-    return saved?.viewer ? (saved as Session) : null // an older page has saved something else
+    return saved?.viewer ? { ...(saved as Session), posted: saved.posted ?? {} } : null // an older page has saved something else
   } catch {
     return null
   }

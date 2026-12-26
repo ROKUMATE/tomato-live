@@ -3,7 +3,7 @@ import type { Order } from '../api/types'
 import { distance } from '../lib/geo'
 import { order as example } from '../tracking/fixtures'
 import { Demo, IDLE, shorten } from './engine'
-import { create, forget, placeOf, read, RIDE, type Session } from './session'
+import { create, forget, placeOf, posted, read, RIDE, type Session } from './session'
 
 // The engine against a small server in memory, with a clock that jumps.
 
@@ -14,7 +14,7 @@ const START = Date.parse('2026-12-25T10:00:00Z')
 const session = (more: Partial<Session> = {}): Session => ({
   order: 'o1', customer: 'c', restaurant: 'r', viewer: 'v', pickup: PICKUP, dropoff: DOOR,
   riders: [{ id: 'a', token: 'ta', at: { lat: 12.976, lng: 77.635 } }, { id: 'b', token: 'tb', at: { lat: 12.961, lng: 77.648 } }],
-  ride: null, active: Date.now(), playing: false, lost: null, ...more,
+  ride: null, active: Date.now(), playing: false, lost: null, posted: {}, ...more,
 })
 
 interface Call { method: string; path: string; token: string | null; body: unknown }
@@ -78,7 +78,7 @@ class Server {
   /** What the apps did, without the positions and the reading. */
   get acts(): string[] {
     return this.calls.filter((c) => c.method === 'POST' && !c.path.endsWith('/location'))
-      .map((c) => `${c.token ?? ''} ${shorten(c.path.replace('/api/orders/o1', '/x'), c.body)}`)
+      .map((c) => [c.token, c.path.replace('/api/orders/o1', '/x'), (c.body as { status?: string } | null)?.status].filter(Boolean).join(' '))
   }
 }
 
@@ -152,6 +152,73 @@ describe('by clicking', () => {
     await wait(8000)
     expect(server.acts.at(-1)).toBe('r /x/status ACCEPTED')
     expect(demo.turn?.action).toBe('ready')
+  })
+})
+
+describe('the last line of a column', () => {
+  const line = (role: 'customer' | 'restaurant' | 'rider' | 'ops') => demo.get().calls[role]
+  /** A stream that says something every second. */
+  const talk = () => {
+    const answer = server.fetch
+    vi.stubGlobal('fetch', (path: string, init: RequestInit) => {
+      if (!path.endsWith('/track')) return answer(path, init)
+      let timer: ReturnType<typeof setInterval>
+      return Promise.resolve(new Response(new ReadableStream({
+        start: (to) => { timer = setInterval(() => to.enqueue(new TextEncoder().encode(`event: eta\ndata: ${JSON.stringify({ type: 'eta', order_id: 'o1', status: server.order.status, eta: null })}\n\n`)), 1000) },
+        cancel: () => clearInterval(timer),
+      })))
+    })
+  }
+  it('is asking or the stream only while nothing was changed', async () => {
+    talk()
+    await run(session())
+    await wait(3000)
+    expect(line('customer')).toBe('GET …/track · eta')
+    expect(line('restaurant')).toBe('GET /api/orders · 200')
+    expect(line('rider')).toBe('POST /api/riders/b/location · 200')
+    expect(line('ops')).toMatch(/^GET \/api\/.+ · 200$/)
+  })
+  it('stays on the call that changed something, until the next one', async () => {
+    talk()
+    await run(session({ posted: { customer: 'POST /api/orders · 201' } }))
+    await wait(8000)
+    expect(line('customer')).toBe('POST /api/orders · 201')
+    await press()
+    await press()
+    await wait(12_000) // positions, asking and the stream go on
+    expect(line('customer')).toBe('POST /api/payments/mock/pay · 200')
+    expect(line('restaurant')).toBe('POST /api/orders/o1/status READY · 200')
+    expect(line('rider')).toMatch(/^GET .+\/offers · 200$/) // nothing but positions yet
+    await press()
+    await wait(12_000)
+    expect(line('rider')).toBe('POST /api/riders/b/offers/offer1/accept · 200')
+    await press()
+    await wait(12_000)
+    expect(line('rider')).toBe('POST /api/orders/o1/status PICKED_UP · 200')
+    expect(line('restaurant')).toBe('POST /api/orders/o1/status READY · 200')
+    expect(line('ops')).toMatch(/^GET /)
+  })
+  it('says a refusal and a lost answer as they were', async () => {
+    server.order = { ...server.order, status: 'READY', payment_status: 'PAID' }
+    server.offer = { offer_id: 'old', rider: 'b', expires_at: new Date(START + 20_000).toISOString() }
+    await run(session())
+    await wait(1200)
+    server.offer = null
+    await press()
+    expect(line('rider')).toBe('POST /api/riders/b/offers/old/accept · 409')
+    server.offer = { offer_id: 'new', rider: 'b', expires_at: new Date(START + 40_000).toISOString() }
+    server.loseYes = true
+    await wait(1200)
+    await press()
+    expect(line('rider')).toBe('POST /api/riders/b/offers/new/accept · no answer')
+  })
+  it('is still there after a reload', async () => {
+    await run(session())
+    await press()
+    demo.stop()
+    await run(read() ?? session())
+    await wait(6000)
+    expect(line('customer')).toBe('POST /api/payments/mock/pay · 200')
   })
 })
 
@@ -306,13 +373,15 @@ it('creates its own accounts, and a viewer for ops', async () => {
   })
   expect(await create()).toMatchObject({ order: 'o9', viewer: 'v', riders: [{ token: 'ta' }, {}, {}] })
   expect(paths.sort()).toEqual(['/api/eval/actors', '/api/eval/viewer', '/api/orders'])
+  expect(read()?.posted).toEqual({ customer: 'POST /api/orders · 200' })
   expect(read()?.order).toBe('o9')
 })
 
 it('names a call by what it does', () => {
   const id = '3f1c9a52-6a0e-4a4e-9d55-0f0c5b3f7a10'
-  expect(shorten(`/api/orders/${id}/status`, { status: 'READY' })).toBe('…/status READY')
-  expect(shorten(`/api/riders/${id}/location`, { lat: 1, lng: 2 })).toBe('…/location')
+  expect(posted(`/api/orders/${id}/status`, '200', { status: 'READY' })).toBe(`POST /api/orders/${id}/status READY · 200`)
+  expect(posted('/api/payments/mock/pay', '409', { order_id: id })).toBe('POST /api/payments/mock/pay · 409')
+  expect(shorten(`/api/riders/${id}/location`)).toBe('…/location')
   expect(shorten('/api/ops/delays?recent=true')).toBe('/api/ops/delays')
   expect(shorten(`/api/orders/${id}`)).toBe('/api/orders/{id}')
 })
