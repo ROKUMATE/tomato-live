@@ -1,24 +1,20 @@
 import { useMutation } from '@tanstack/react-query'
 import { ApiError } from '../api/client'
-import { signIn } from '../api/session'
-import { start } from '../demo/script'
+import { create } from '../demo/session'
 import { go } from '../lib/router'
 import { Button } from '../ui/Button'
 import { useTitle } from '../ui/Page'
 import { Picture } from './Picture'
+import { reasonOf, REPO } from './words'
 
-const REPO = 'https://github.com/ROKUMATE/tomato-live'
 const LINK = 'inline-flex min-h-11 min-w-11 items-center underline decoration-2 underline-offset-[5px]'
 
 export function Home() {
   useTitle('Tomato Live')
   const demo = useMutation({
     networkMode: 'always',
-    mutationFn: start,
-    onSuccess: ({ order, customer }) => {
-      signIn(customer)
-      go(`/orders/${order}`)
-    },
+    mutationFn: () => create(),
+    onSuccess: () => go('/demo'), // it is saved, and goes on there
   })
   const off = demo.error instanceof ApiError && demo.error.status === 404
   const failed = demo.error !== null && !off
@@ -64,11 +60,4 @@ export function Home() {
       <Picture />
     </main>
   )
-}
-
-function reasonOf(error: unknown): string {
-  if (!(error instanceof ApiError)) return 'something went wrong. Try again.'
-  if (error.code === 'LOCATION_STORE_UNAVAILABLE') return 'rider locations are not available right now. Wait a few seconds.'
-  if (error.code === 'RATE_LIMITED') return 'too many demos at once. Wait a minute.'
-  return error.status === 0 ? 'the server doesn’t answer. Wait a few seconds.' : 'the fault is on our side. Wait a few seconds.'
 }

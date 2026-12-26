@@ -380,6 +380,7 @@ export interface paths {
          *     rules. `delay_reason` is the one that cost the most time.
          *
          *     An order gets its promise when it is accepted, so unpaid orders are not here.
+         *     With `recent=true` the counts are without the leftovers of old test runs, which are all late.
          */
         get: operations["listDelays"];
         put?: never;
@@ -423,7 +424,8 @@ export interface paths {
         /**
          * Where the riders are
          * @description Admins, and viewers for test accounts. Every rider who is online, and those who are offline but
-         *     still have an order to deliver. Those who carry something come first. At most 2,000.
+         *     still have an order to deliver that was placed in the last 60 minutes. Those who are online come
+         *     first, and among them those who carry something. At most 2,000.
          */
         get: operations["listOpsRiders"];
         put?: never;
@@ -1013,6 +1015,11 @@ export interface components {
         };
     };
     parameters: {
+        /**
+         * @description `true` leaves out open orders that were placed over 60 minutes ago. Those are leftovers of old test
+         *     runs. Finished orders of any age stay.
+         */
+        Recent: boolean;
         OrderID: string;
         /** @description The rider's user id */
         RiderID: string;
@@ -1121,6 +1128,11 @@ export interface operations {
                  *     ]
                  */
                 status?: ("PLACED" | "ACCEPTED" | "READY" | "PICKED_UP" | "DELIVERED" | "CANCELLED")[];
+                /**
+                 * @description `true` leaves out open orders that were placed over 60 minutes ago. Those are leftovers of old test
+                 *     runs. Finished orders of any age stay.
+                 */
+                recent?: components["parameters"]["Recent"];
                 limit?: components["parameters"]["Limit"];
                 /** @description The `next_cursor` of the previous page */
                 cursor?: components["parameters"]["Cursor"];
@@ -1140,6 +1152,8 @@ export interface operations {
                     "application/json": {
                         orders: components["schemas"]["Order"][];
                         next_cursor: components["schemas"]["NextCursor"];
+                        /** @description Only with `recent=true`. How many orders that left out, over all pages */
+                        leftovers?: number;
                     };
                 };
             };
@@ -1646,6 +1660,11 @@ export interface operations {
     listDelays: {
         parameters: {
             query?: {
+                /**
+                 * @description `true` leaves out open orders that were placed over 60 minutes ago. Those are leftovers of old test
+                 *     runs. Finished orders of any age stay.
+                 */
+                recent?: components["parameters"]["Recent"];
                 limit?: components["parameters"]["Limit"];
                 /** @description The `next_cursor` of the previous page */
                 cursor?: components["parameters"]["Cursor"];

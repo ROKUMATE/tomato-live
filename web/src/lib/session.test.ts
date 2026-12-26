@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { signOut, takeTokenFromAddress, token } from '../api/session'
+import { isPlayed, pageFor, signIn, signOut, takeTokenFromAddress, token, whoIs } from '../api/session'
 import { pageOf, returnPath } from './router'
 
 beforeEach(() => signOut())
@@ -17,6 +17,37 @@ describe('a token in the fragment', () => {
     expect(location.hash).toBe('#top')
     expect(token()).toBeNull()
   })
+})
+
+describe('a page that the demo opens', () => {
+  it('knows that the demo moves the rider, and nothing stays in the address', () => {
+    history.replaceState(null, '', pageFor('/rider', 'aaa.bbb.ccc', true))
+    expect(takeTokenFromAddress()).toBe(true)
+    expect(isPlayed()).toBe(true)
+    expect(token()).toBe('aaa.bbb.ccc')
+    expect(location.href).toBe(`${location.origin}/rider`)
+  })
+  it('is forgotten with the next token, and when signing out', () => {
+    history.replaceState(null, '', pageFor('/rider', 'a.b.c', true))
+    takeTokenFromAddress()
+    history.replaceState(null, '', pageFor('/rider', 'd.e.f'))
+    takeTokenFromAddress()
+    expect(isPlayed()).toBe(false)
+    history.replaceState(null, '', pageFor('/rider', 'a.b.c', true))
+    takeTokenFromAddress()
+    signOut()
+    expect(isPlayed()).toBe(false)
+    history.replaceState(null, '', pageFor('/rider', 'a.b.c', true))
+    takeTokenFromAddress()
+    signIn('d.e.f') // on the login page, without signing out
+    expect(isPlayed()).toBe(false)
+  })
+})
+
+it('reads who a token belongs to', () => {
+  const make = (claims: object) => `x.${btoa(JSON.stringify(claims)).replaceAll('+', '-').replaceAll('/', '_').replaceAll('=', '')}.y`
+  expect(whoIs(make({ sub: 'abc', role: 'rider' }))).toEqual({ id: 'abc', role: 'rider' })
+  for (const bad of ['', 'a.b.c', make({ sub: 1 }), 'x.!!.y']) expect(whoIs(bad)).toBeNull()
 })
 
 describe('after signing in', () => {

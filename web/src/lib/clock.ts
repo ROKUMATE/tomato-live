@@ -8,5 +8,8 @@ export function learnTime(headers: Headers, received = Date.now()): void {
   if (!Number.isNaN(date)) ahead = date + 500 - received
 }
 
+/** A moment of this browser's clock, on the server's. */
+export const onServer = (at: number): number => at + ahead
+
 /** The time now on the server, in ms. */
 export const serverNow = (): number => Date.now() + ahead

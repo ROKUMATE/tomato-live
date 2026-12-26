@@ -12,7 +12,7 @@ export function Steps({ order }: { order: Order }) {
   ]
   const newest = steps.findLastIndex((s) => s.at !== null)
   return (
-    <ol aria-label="Progress" className="grid grid-cols-4 gap-1.5 text-15 font-medium">
+    <ol aria-label="Progress" className="grid grid-cols-4 gap-1.5 @max-[290px]:grid-cols-2 text-15 font-medium">
       {steps.map(({ name, at }, i) => (
         <li key={name} {...(i === newest ? { 'aria-current': 'step' as const } : {})} className={i === newest ? 'font-bold' : ''}>
           <span className={`flex items-center gap-1 whitespace-nowrap ${at ? 'font-bold' : ''}`}>

@@ -2,7 +2,9 @@ import { type ReactNode, type RefObject, useEffect, useEffectEvent, useMemo, use
 import type { Order } from '../api/types'
 import type { RiderMark } from '../tracking/view'
 import { Disc, Door, DoorFrame, RestaurantFrame, Ring } from '../ui/shapes'
-import type { Engine, Scene, Tiles } from './engine'
+import type { Engine, Scene } from './engine'
+import type { Tiles } from './ground'
+import { Attribution } from './StopsMap'
 import type { Seen } from './trail'
 import { whereabouts } from './words'
 
@@ -116,14 +118,7 @@ export function OrderMap({ order, mark, seen, trail, visible, onTiles }: Props) 
           {seen && <span className="block text-14 font-medium">{seen}</span>}
         </Plate>
       </div>
-      <a
-        href="https://www.openstreetmap.org/copyright"
-        target="_blank"
-        rel="noreferrer"
-        className="absolute right-0 bottom-0 bg-land px-2 pt-0.5 pb-px text-12 font-medium text-ink-soft focus-visible:-outline-offset-3"
-      >
-        OpenFreeMap © OpenMapTiles, data from OpenStreetMap
-      </a>
+      <Attribution />
       <p className="sr-only">{whereabouts(order, mark !== null)}</p>
     </section>
   )

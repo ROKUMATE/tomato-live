@@ -3,9 +3,11 @@ import { expect, type Page } from '@playwright/test'
 
 export const WIDTHS = [360, 390, 768, 1024, 1440, 1920]
 
+/** The demo changes from columns to tabs with the frame after a new width, so this waits
+ *  a moment for it. */
 export async function noSidewaysScroll(page: Page): Promise<void> {
-  const over = await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
-  expect(over, 'px of sideways scrolling').toBeLessThanOrEqual(0)
+  const over = () => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)
+  await expect.poll(over, { message: 'px of sideways scrolling', timeout: 1000 }).toBeLessThanOrEqual(0)
 }
 
 /** No finding that axe calls serious or critical. */

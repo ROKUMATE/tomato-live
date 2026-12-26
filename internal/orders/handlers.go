@@ -224,6 +224,7 @@ func (s *Service) describe(ctx context.Context, list ...dbgen.Order) ([]orderRes
 type listResponse struct {
 	Orders     []orderResponse `json:"orders"`
 	NextCursor *string         `json:"next_cursor"`
+	Leftovers  *int32          `json:"leftovers,omitempty"` // with ?recent=true, how many that left out
 }
 
 // statusesOf reads ?status=, which holds one or more statuses with commas between
@@ -259,6 +260,11 @@ func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
 		respond.Error(ctx, w, err)
 		return
 	}
+	recent, err := RecentOnly(r)
+	if err != nil {
+		respond.Error(ctx, w, err)
+		return
+	}
 	filter := dbgen.ListOrdersParams{Statuses: statuses, BeforeAt: want.Before, BeforeID: want.BeforeID, MaxRows: want.MaxRows()}
 	switch actor := actorFrom(r); actor.Role {
 	case auth.Customer:
@@ -274,7 +280,22 @@ func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
 		respond.Error(ctx, w, auth.ErrNotYours)
 		return
 	}
-	rows, err := dbgen.New(s.pool).ListOrders(ctx, filter)
+	q := dbgen.New(s.pool)
+	var leftovers *int32
+	if recent {
+		seconds := LeftoverAfter.Seconds()
+		filter.LeftoverSeconds = &seconds
+		n, err := q.CountLeftovers(ctx, dbgen.CountLeftoversParams{
+			CustomerID: filter.CustomerID, RestaurantID: filter.RestaurantID, RiderID: filter.RiderID,
+			Statuses: statuses, OnlyEval: filter.OnlyEval, LeftoverSeconds: seconds,
+		})
+		if err != nil {
+			respond.Error(ctx, w, fmt.Errorf("count leftovers: %w", err))
+			return
+		}
+		leftovers = &n
+	}
+	rows, err := q.ListOrders(ctx, filter)
 	if err != nil {
 		respond.Error(ctx, w, fmt.Errorf("list orders: %w", err))
 		return
@@ -285,7 +306,7 @@ func (s *Service) handleList(w http.ResponseWriter, r *http.Request) {
 		respond.Error(ctx, w, err)
 		return
 	}
-	respond.JSON(ctx, w, http.StatusOK, listResponse{Orders: list, NextCursor: next})
+	respond.JSON(ctx, w, http.StatusOK, listResponse{Orders: list, NextCursor: next, Leftovers: leftovers})
 }
 
 type statusRequest struct {

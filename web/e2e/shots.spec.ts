@@ -1,6 +1,7 @@
 import { type Route, test } from '@playwright/test'
 import { failure, open } from './fake'
 import { settled } from './look'
+import { openPage, pageStates } from './pages'
 import { states } from './states'
 
 // Pictures of every state, to look at: SHOTS=folder TILES=live make web-e2e ARGS=shots
@@ -43,6 +44,25 @@ for (const [width, height] of [[390, 846], [1440, 900]] as const) {
       await page.mouse.move(0, 0)
       await page.waitForTimeout(500)
       await page.screenshot({ path: `${folder}/home-${name}-${width}.png` })
+    })
+  }
+}
+
+// The size of the canvas, and the two that everything has. ONLY=demo takes one page's.
+const only = process.env['ONLY']
+for (const state of pageStates.filter((s) => !only || only.split(',').includes(s.page))) {
+  const sizes = new Map([[390, 844], [1440, 900]])
+  if (state.drawn) sizes.set(state.drawn.width, state.drawn.height)
+  for (const [width, height] of sizes) {
+    test(`${state.page} ${state.name} at ${width}`, async ({ page }) => {
+      await page.setViewportSize({ width, height })
+      await openPage(page, state)
+      await page.getByRole('heading', { level: 1, name: state.heading }).waitFor()
+      await page.mouse.move(0, 0)
+      const tall = await page.evaluate(() => document.documentElement.scrollHeight)
+      if (tall > height && state.page !== 'ops') await page.setViewportSize({ width, height: tall })
+      await page.waitForTimeout(2500) // these pages ask all the time, so the network is never idle
+      await page.screenshot({ path: `${folder}/${state.page}-${state.name}-${width}.png` })
     })
   }
 }

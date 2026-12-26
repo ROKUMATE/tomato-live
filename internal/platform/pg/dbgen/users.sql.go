@@ -164,16 +164,18 @@ FROM riders r
 JOIN users u ON u.id = r.id
 WHERE r.id IN (SELECT unnest($1::uuid[])
                UNION
-               SELECT o.rider_id FROM orders o WHERE o.status IN ('READY', 'PICKED_UP') AND o.rider_id IS NOT NULL)
-  AND (NOT $2::bool OR u.eval_batch IS NOT NULL)
-ORDER BY r.load = 0, r.id
-LIMIT $3
+               SELECT o.rider_id FROM orders o WHERE o.status IN ('READY', 'PICKED_UP') AND o.rider_id IS NOT NULL
+                 AND o.placed_at >= clock_timestamp() - make_interval(secs => $2::float8))
+  AND (NOT $3::bool OR u.eval_batch IS NOT NULL)
+ORDER BY r.id <> ALL ($1::uuid[]), r.load = 0, r.id
+LIMIT $4
 `
 
 type ListOpsRidersParams struct {
-	Online   []uuid.UUID
-	OnlyEval bool
-	MaxRows  int32
+	Online          []uuid.UUID
+	LeftoverSeconds float64
+	OnlyEval        bool
+	MaxRows         int32
 }
 
 type ListOpsRidersRow struct {
@@ -184,9 +186,15 @@ type ListOpsRidersRow struct {
 }
 
 // ListOpsRiders returns the riders of online, and everybody who still has an order to
-// deliver. Whoever carries something comes first, so a cut never hides an order.
+// deliver that is no leftover. Whoever is online comes first, and among them whoever
+// carries something, so a cut takes silent riders before it takes anybody else.
 func (q *Queries) ListOpsRiders(ctx context.Context, arg ListOpsRidersParams) ([]ListOpsRidersRow, error) {
-	rows, err := q.db.Query(ctx, listOpsRiders, arg.Online, arg.OnlyEval, arg.MaxRows)
+	rows, err := q.db.Query(ctx, listOpsRiders,
+		arg.Online,
+		arg.LeftoverSeconds,
+		arg.OnlyEval,
+		arg.MaxRows,
+	)
 	if err != nil {
 		return nil, err
 	}

@@ -4,6 +4,9 @@ export type Page =
   | { name: 'home' | 'login' | 'demo' | 'rider' | 'restaurant' | 'ops' | 'nothing' }
   | { name: 'order'; id: string }
 
+/** The pages that belong to one role. */
+export type OwnPath = '/rider' | '/restaurant' | '/ops'
+
 /** The same paths as pagePaths in internal/httpapi/pages.go. */
 export function pageOf(path: string): Page {
   switch (path) {

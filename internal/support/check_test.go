@@ -2,6 +2,7 @@ package support
 
 import (
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -250,7 +251,7 @@ func TestFillStartsSentencesWithACapital(t *testing.T) {
 	for text, want := range map[string]string{
 		"I'm sorry. {{delay_reason}}.":  "I'm sorry. It is taking longer than usual to find a free rider.",
 		"{{status}}! {{ status }}":      "Ready and waiting for a rider! Ready and waiting for a rider",
-		"माफ़ कीजिए। {{delay_reason}}।": "माफ़ कीजिए। It is taking longer than usual to find a free rider।",
+		"माफ़ कीजिए। {{delay_reason}}।": "माफ़ कीजिए। खाली राइडर मिलने में आम दिनों से ज़्यादा समय लग रहा है।",
 		"I'm sorry: {{delay_reason}}.":  "I'm sorry: it is taking longer than usual to find a free rider.",
 		"Your order is {{status}}. Bye": "Your order is ready and waiting for a rider. Bye",
 	} {
@@ -362,6 +363,69 @@ func TestSpell(t *testing.T) {
 	} {
 		if got := spell(d); got != want {
 			t.Errorf("%v: got %q, want %q", d, got, want)
+		}
+	}
+}
+
+const inEnglish, inDevanagari, inHinglish = "Your order is {{status}}. {{delay_reason}}. {{eta}}",
+	"आपका ऑर्डर {{status}} है। यह {{eta}} आपके पास होगा। वजह: {{delay_reason}}।",
+	"Aapka order {{status}}. Wajah: {{delay_reason}}. {{eta}} aapke paas"
+
+// A Devanagari answer has no English word left, and says nothing else than the English
+// one: the same status, and a delay and an ETA in the same cases.
+func TestFillInHindi(t *testing.T) {
+	latin := regexp.MustCompile(`[A-Za-z]`)
+	seen := map[string]string{} // English by Hindi, over everything that can be said
+	reasons := []Reason{PaymentPending, RestaurantSlow, NoRiderAvailable, RidersNotResponding, RiderOffline, RiderSlow, OnTime, ""}
+	for _, status := range []string{"PLACED", "ACCEPTED", "READY", "PICKED_UP", "DELIVERED", "CANCELLED"} {
+		for _, reason := range reasons {
+			for _, rider := range []*uuid.UUID{nil, new(uuid.New())} {
+				f := factsOf(status, reason)
+				f.order.RiderID = rider
+				got := f.fill(inDevanagari)
+				if latin.MatchString(got) || strings.Contains(got, "{") {
+					t.Errorf("%s, %s: %s", status, reason, got)
+				}
+				for _, claim := range claimed(got) {
+					if string(claim) != status {
+						t.Errorf("%s, %s: claims %s: %s", status, reason, claim, got)
+					}
+				}
+				for _, said := range []clause{{f.statusWords(), f.statusInHindi()}, {f.etaWords(), f.etaInHindi()}, f.delay()} {
+					if (said.english == "") != (said.hindi == "") {
+						t.Errorf("%s, %s: %q in English, %q in Hindi", status, reason, said.english, said.hindi)
+					}
+					if before, ok := seen[said.hindi]; ok && before != said.english {
+						t.Errorf("%q stands for %q and for %q", said.hindi, before, said.english)
+					}
+					seen[said.hindi] = said.english
+				}
+				// Hinglish keeps the English words.
+				if got := f.fill(inHinglish); !strings.Contains(got, f.statusWords()) || !strings.Contains(got, f.delayWords()) {
+					t.Errorf("%s, %s: %s", status, reason, got)
+				}
+			}
+		}
+	}
+}
+
+func TestHindiSentences(t *testing.T) {
+	f := factsOf("READY", RestaurantSlow)
+	for text, want := range map[string]string{
+		inDevanagari: "आपका ऑर्डर तैयार, और राइडर मिलने के इंतज़ार में है। यह लगभग 12 मिनट में आपके पास होगा। वजह: रेस्टोरेंट को तय समय से ज़्यादा लगा।",
+		// A name in Latin letters doesn't make it an English answer.
+		"Dosa Corner का आपका ऑर्डर {{status}} है।": "Dosa Corner का आपका ऑर्डर तैयार, और राइडर मिलने के इंतज़ार में है।",
+		"{{status}} है आपका ऑर्डर।":                "तैयार, और राइडर मिलने के इंतज़ार में है आपका ऑर्डर।",
+		"Order {{status}} hai, धन्यवाद":            "Order ready and waiting for a rider hai, धन्यवाद",
+	} {
+		if got := f.fill(text); got != want {
+			t.Errorf("%q became %q, want %q", text, got, want)
+		}
+	}
+	for seconds, want := range map[int]string{1: "लगभग 1 मिनट में", 3600: "लगभग 1 घंटे में", 3900: "लगभग 1 घंटे 5 मिनट में"} {
+		f.ETASeconds = &seconds
+		if got := f.etaInHindi(); got != want {
+			t.Errorf("%d s: got %q, want %q", seconds, got, want)
 		}
 	}
 }

@@ -6,6 +6,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/ROKUMATE/tomato-live/internal/orders"
 )
@@ -46,14 +48,19 @@ func (f facts) etaWords() string {
 	return "in about " + spell(time.Duration(*f.ETASeconds)*time.Second)
 }
 
+// clause says one thing in both languages.
+type clause struct{ english, hindi string }
+
 // delayWords is a whole clause. It is "" when there is nothing to explain.
-func (f facts) delayWords() string {
+func (f facts) delayWords() string { return f.delay().english }
+
+func (f facts) delay() clause {
 	if f.DelayReason == nil {
-		return ""
+		return clause{}
 	}
 	status := orders.Status(f.order.Status)
 	cooking := status == orders.Placed || status == orders.Accepted
-	pick := func(goesOn bool, now, then string) string {
+	pick := func(goesOn bool, now, then clause) clause {
 		if goesOn {
 			return now
 		}
@@ -62,30 +69,42 @@ func (f facts) delayWords() string {
 	switch *f.DelayReason {
 	case PaymentPending:
 		return pick(f.order.PaymentStatus == orders.PaymentPending && !status.Finished(),
-			"we are still waiting for the payment to come through", "the payment took a while to come through")
+			clause{"we are still waiting for the payment to come through", "भुगतान अभी तक पूरा नहीं हुआ है"},
+			clause{"the payment took a while to come through", "भुगतान पूरा होने में कुछ समय लगा"})
 	case RestaurantSlow:
-		return pick(cooking, "the restaurant is taking longer than planned", "the restaurant took longer than planned")
+		return pick(cooking,
+			clause{"the restaurant is taking longer than planned", "रेस्टोरेंट को तय समय से ज़्यादा लग रहा है"},
+			clause{"the restaurant took longer than planned", "रेस्टोरेंट को तय समय से ज़्यादा लगा"})
 	case NoRiderAvailable:
-		if status == orders.Accepted {
-			return "no rider has been assigned yet" // the search starts when the food is ready
+		if status == orders.Accepted { // the search starts when the food is ready
+			return clause{"no rider has been assigned yet", "अभी कोई राइडर तय नहीं हुआ है"}
 		}
 		return pick(f.order.RiderID == nil && !status.Finished(),
-			"it is taking longer than usual to find a free rider", "it took longer than usual to find a free rider")
+			clause{"it is taking longer than usual to find a free rider", "खाली राइडर मिलने में आम दिनों से ज़्यादा समय लग रहा है"},
+			clause{"it took longer than usual to find a free rider", "खाली राइडर मिलने में आम दिनों से ज़्यादा समय लगा"})
 	case RidersNotResponding:
-		return "the riders we asked first did not take the order"
+		return clause{"the riders we asked first did not take the order", "जिन राइडरों से पहले पूछा गया, उन्होंने ऑर्डर नहीं लिया"}
 	case RiderOffline:
-		return "we have lost contact with the rider's phone"
+		return clause{"we have lost contact with the rider's phone", "राइडर के फ़ोन से हमारा संपर्क टूट गया है"}
 	case RiderSlow:
-		return pick(!status.Finished(), "the rider needs more time than planned", "the rider needed more time than planned")
+		return pick(!status.Finished(),
+			clause{"the rider needs more time than planned", "राइडर को तय समय से ज़्यादा लग रहा है"},
+			clause{"the rider needed more time than planned", "राइडर को तय समय से ज़्यादा लगा"})
 	default:
-		return pick(!status.Finished(), "everything is on time", "everything went on time")
+		return pick(!status.Finished(),
+			clause{"everything is on time", "सब कुछ समय पर चल रहा है"}, clause{"everything went on time", "सब कुछ समय पर हुआ"})
 	}
 }
 
-// spell rounds up, so that nobody waits longer than we said by our own rounding.
-func spell(d time.Duration) string {
+// wholeTime rounds up, so that nobody waits longer than we said by our own rounding.
+func wholeTime(d time.Duration) (hours, minutes int) {
 	n := max(1, int(math.Ceil(d.Minutes())))
-	hours, rest := n/60, n%60
+	return n / 60, n % 60
+}
+
+// spell says a time in words that follow "in about".
+func spell(d time.Duration) string {
+	hours, rest := wholeTime(d)
 	switch {
 	case hours == 0 && rest == 1:
 		return "a minute"
@@ -98,21 +117,78 @@ func spell(d time.Duration) string {
 	}
 }
 
+// inHindi reports whether most letters of a text are Devanagari. The placeholders don't
+// count. Hinglish has Latin letters, so it keeps the English words.
+func inHindi(text string) bool {
+	hindi, latin := 0, 0
+	for _, r := range placeholder.ReplaceAllString(text, "") {
+		switch {
+		case unicode.Is(unicode.Devanagari, r):
+			hindi++
+		case unicode.Is(unicode.Latin, r):
+			latin++
+		}
+	}
+	return hindi > latin
+}
+
+// statusInHindi stands before "है", or after a colon.
+func (f facts) statusInHindi() string {
+	switch orders.Status(f.order.Status) {
+	case orders.Placed:
+		if f.order.PaymentStatus == orders.PaymentPending {
+			return "भुगतान के इंतज़ार में"
+		}
+		return "रेस्टोरेंट की मंज़ूरी के इंतज़ार में"
+	case orders.Accepted:
+		return "मंज़ूर और रसोई में"
+	case orders.Ready:
+		if f.order.RiderID != nil {
+			return "तैयार, और उसे लेने निकले राइडर के इंतज़ार में"
+		}
+		return "तैयार, और राइडर मिलने के इंतज़ार में"
+	case orders.PickedUp:
+		return "राइडर के पास और रास्ते में"
+	case orders.Delivered:
+		return "डिलीवर हो चुका"
+	default:
+		return "रद्द हो चुका"
+	}
+}
+
+func (f facts) etaInHindi() string {
+	if f.etaWords() == "" {
+		return ""
+	}
+	hours, minutes := wholeTime(time.Duration(*f.ETASeconds) * time.Second)
+	switch {
+	case hours == 0:
+		return fmt.Sprintf("लगभग %d मिनट में", minutes)
+	case minutes == 0:
+		return fmt.Sprintf("लगभग %d घंटे में", hours)
+	default:
+		return fmt.Sprintf("लगभग %d घंटे %d मिनट में", hours, minutes)
+	}
+}
+
 // startsSentence finds a placeholder at the start of a sentence, with what is before it.
 var startsSentence = regexp.MustCompile(`(?:^|[.!?।\n])\s*\{\{[a-z_]+\}\}`)
 
 // fill puts the facts into a text that check has passed.
 func (f facts) fill(text string) string {
-	words := strings.NewReplacer(
-		statusPlaceholder, f.statusWords(), etaPlaceholder, f.etaWords(), delayPlaceholder, f.delayWords(),
-	)
+	status, eta, delay := f.statusWords(), f.etaWords(), f.delayWords()
+	if inHindi(text) {
+		status, eta, delay = f.statusInHindi(), f.etaInHindi(), f.delay().hindi
+	}
+	words := strings.NewReplacer(statusPlaceholder, status, etaPlaceholder, eta, delayPlaceholder, delay)
 	text = startsSentence.ReplaceAllStringFunc(canonical(text), func(start string) string {
 		before, _, _ := strings.Cut(start, "{{")
 		filled := words.Replace(strings.TrimPrefix(start, before))
 		if filled == "" {
 			return before
 		}
-		return before + strings.ToUpper(filled[:1]) + filled[1:] // our own words, in ASCII
+		first, size := utf8.DecodeRuneInString(filled)
+		return before + string(unicode.ToUpper(first)) + filled[size:] // Devanagari has no capitals
 	})
 	return strings.TrimSpace(words.Replace(text))
 }

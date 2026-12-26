@@ -10,9 +10,9 @@ export function distance(a: Point, b: Point): number {
   return 2 * EARTH * Math.asin(Math.sqrt(lat * lat + Math.cos(a.lat * RAD) * Math.cos(b.lat * RAD) * lng * lng))
 }
 
-/** "2.6 km", or "350 m" when that is clearer. */
-export function readable(metres: number): string {
-  return metres < 950 ? `${Math.round(metres / 50) * 50 || 50} m` : `${(metres / 1000).toFixed(1)} km`
+/** "2.6 km", or "350 m" when that is clearer. A rider wants to know it to 10 m. */
+export function readable(metres: number, step = 50): string {
+  return metres < 950 ? `${Math.round(metres / step) * step || step} m` : `${(metres / 1000).toFixed(1)} km`
 }
 
 export const between = (a: Point, b: Point, part: number): Point => ({

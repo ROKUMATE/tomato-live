@@ -35,23 +35,5 @@ test('the button says why the demo did not start, and tries again', async ({ pag
   await accessible(page)
   ok = true
   await page.getByRole('button', { name: 'Try again' }).click()
-  await expect(page).toHaveURL(/\/orders\//)
-})
-
-test('the button starts an order that goes to DELIVERED by itself, across a reload', async ({ page }) => {
-  test.setTimeout(180_000)
-  await tiles(page, tileMode())
-  const urls: string[] = []
-  page.on('request', (r) => urls.push(r.url()))
-  await page.goto('/')
-  await page.getByRole('button', button).click()
-  await expect(page).toHaveURL(/\/orders\/[0-9a-f-]+$/)
-  await expect(page.getByRole('heading', { level: 1, name: 'Waiting for your payment' })).toBeVisible()
-  await expect(page.getByRole('heading', { level: 1, name: /minute/ })).toBeVisible({ timeout: 20_000 })
-  await page.reload()
-  await expect(page.getByText(/On the way to the restaurant since/)).toBeVisible({ timeout: 40_000 })
-  await expect(page.getByText(/On the way to you since/)).toBeVisible({ timeout: 45_000 })
-  await expect(page.getByRole('heading', { level: 1, name: 'Delivered' })).toBeVisible({ timeout: 80_000 })
-  // The page's own requests: no token in any address.
-  expect(urls.filter((u) => /token|eyJ/i.test(u))).toEqual([])
+  await expect(page).toHaveURL(/\/demo$/)
 })

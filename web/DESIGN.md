@@ -1,6 +1,6 @@
 # Tomato Live: design
 
-The design of the frontend. Tracking, home and a small sign-in page are built; rider, restaurant, ops and demo are not. What came out differently is in [What differs from the canvas](#what-differs-from-the-canvas). Pictures of every state: `web/screenshots`.
+The design of the frontend. Every page is built. What came out differently is in [What differs from the canvas](#what-differs-from-the-canvas). Pictures of every state: `web/screenshots`.
 
 Canvas: https://claude.ai/artifact/6bsVCjBdrxZcE2ELAPiPxB (private to its owner until they share it). Page "By place" has 52 artboards, page "Earlier directions" the three first ones.
 
@@ -223,7 +223,7 @@ If the style or the tiles don't load within 5 s, or WebGL is missing, the map's 
 | **Reason bar** | count and bar; no bar at 0 |
 | **Loading block** | flat `park`, no shimmer, in the shape of what will come |
 
-Only described here, not drawn on the canvas: support's loading, error and limit states, the last seconds and the busy state of an offer, a trail with a gap, the arrow at the map's edge, and the cut in the ruler. All but the offer's are built; see `tracking-why-loading`, `-why-failed`, `-why-limit`, `-trail-gap` and `-arrow` in `web/screenshots`.
+Only described here, not drawn on the canvas: support's loading, error and limit states, the last seconds and the busy state of an offer, a trail with a gap, the arrow at the map's edge, and the cut in the ruler. All are built; see `tracking-why-loading`, `-why-failed`, `-why-limit`, `-trail-gap` and `-arrow` in `web/screenshots`.
 
 **The time ruler** answers "Why is it late?" together with support's text. It stands upright, 240 px high, and its scale adapts to the time between "Accepted" and "Expected".
 
@@ -271,7 +271,7 @@ The number is `eta_seconds` rounded up to minutes, at least 1 until delivery. Mi
 States, drawn at 390 px and the same at 1440: ready, starting (`HomeStarting`), the demo is switched off (`HomeOff`, the 404 of eval actors), start failed (`HomeFailed`, with the message for the error code).
 
 - `POST /api/eval/actors`: ids and tokens of the demo's accounts.
-- **Until `/demo` is built**, the button opens tracking for one order, and `web/src/demo/script.ts` plays the restaurant and the riders in the same tab: about 2 minutes from payment to delivery. So for now it doesn't sign in as ops, although the text under the button says so.
+- The button creates the accounts and the order here, so that a failure shows here, and then opens `/demo`.
 
 ### Sign in, `/login`
 
@@ -282,6 +282,23 @@ Not on the canvas. For registered accounts, made of the parts above: a 52 px wor
 1440 px. Customer, restaurant, rider and ops side by side, following one order through six stages: placed, preparing, offered, to the restaurant, on the way, delivered. "Your turn" marks the column with the next button. The last line of every column is the call that it has just made, because the judges came for the API.
 
 States: the six stages (`Demo` can be clicked through), starting (`Starting`), nobody accepts (`DemoNoRider`), no answer (`DemoFailed`).
+
+Not drawn:
+
+| State | What it shows |
+|---|---|
+| The next offer, after one ran out or was taken back | the new offer, and under it "The offer ran out at 8:39 pm, so the next nearest rider is asked now." |
+| Delivered | a band under the header: "Delivered in 3 min 30 s", the time of every step, "Start again", API docs, GitHub repo |
+| Cancelled | the same band, without times |
+| Asleep, after 15 minutes without a press | the red banner with "Go on". Until then the riders are offline |
+| The server forgot the order, or gives out no accounts | one word, one line, one button |
+
+- **"Play it for me"** stands next to "End demo" and presses the buttons after pauses that leave time to read. Then it says "Take over". Any press by the visitor takes over too.
+- **"Open full screen"** in every column opens the role's own page in a new tab, with its token in the fragment. A rider opened this way (`by=demo`) never uses the browser's position: this page keeps moving the rider, and tells that tab where.
+- **The stage comes from the server**, never from a script. So a press in another tab, a reload and an expired offer all end in the right place.
+- **Under 1024 px** one column at a time, with the four roles as tabs, and a bar with "3 of 6: Offered" for the stages. The tabs follow the turn. A tab that somebody chose stays for 10 s.
+- **1024 to 1439 px:** four columns, the stages on a second line, and the seconds of an offer at 128 px.
+- The counts of ops are those of all test accounts, so other people's demos are in them. This order stands first.
 
 - The same calls as the four screens, with four tokens: `POST /api/orders`, `POST /api/payments/mock/pay`, `POST /api/orders/{id}/status`, `POST /api/riders/{id}/location`, `GET …/offers`, `POST …/accept`, `GET …/track`, `GET /api/ops/delays`, `GET /api/ops/surge`.
 - The server chooses the rider. So the page polls the offers of all riders that it created, and the rider column shows whoever was asked.
@@ -300,7 +317,12 @@ States: the six stages (`Demo` can be clicked through), starting (`Starting`), n
 | To the restaurant, to the customer (`ToRestaurant`, `ToCustomer`) | own order READY, or PICKED_UP |
 | Two orders (`RiderTwoOrders`) | two own open orders |
 | Offline (`Offline`) | no ping got through for 60 s |
-| Loading, no position (`RiderLoading`, `RiderFailed`) | first answers pending; the browser gives no location, or `LOCATION_STORE_UNAVAILABLE` |
+| Loading, no position (`RiderLoading`, `RiderFailed`) | first answers pending; the browser gives no location |
+| Share your position (not drawn) | first visit. It says why, and only "Go online" makes the browser ask |
+| An offer that goes with the order they have (not drawn) | `batched_with` on the offer: one more line |
+| Two pickups (not drawn) | two own orders READY |
+| Positions don't arrive (not drawn) | `LOCATION_STORE_UNAVAILABLE`: the fault is ours, not the phone's. With an order the trip stays, and only the line on top says so |
+| No answer from the server (not drawn) | nothing has loaded, "Try now" |
 
 - `GET /api/riders/{id}/offers` every second: `offer_id`, `expires_at`, `distance_m`, `pickup`, `dropoff`, `batched_with`.
 - `POST …/accept`, `POST …/decline`, `POST /api/orders/{id}/status` with PICKED_UP or DELIVERED.
@@ -308,13 +330,16 @@ States: the six stages (`Demo` can be clicked through), starting (`Starting`), n
 - `GET /api/orders` for the open orders: `items[].name/quantity`, `ready_at`, `picked_up_at`, `pickup`, `dropoff`, `batched_with`.
 - Pickup to drop is a straight line, calculated here, and the screen says so.
 - The countdown uses the server's clock: `expires_at` against the `Date` header of the last answer, not the phone's time.
-- Two orders: carried ones first, then in the order in which they were accepted. The rider may do otherwise.
+- Two orders: carried ones first, then in the order in which they were accepted. The rider may do otherwise. Two stops at one place are one mark, with both codes on its plate.
+- On a tablet or a desktop: the same column, 390 px wide, in the middle.
 
 ### Restaurant board, `/restaurant`
 
 1024 px, for a tablet on the wall of a kitchen. Four columns: New, Preparing, Ready, Picked up. The order that has waited longest for a rider also takes the whole width on top, in red, with its minutes at 128 px. It is one order, never two.
 
 States: orders (`Board`), none (`Empty`), loading (`BoardLoading`), not up to date (`BoardFailed`: the old board stays, its buttons are off).
+
+Not drawn: "Cancel order 9C1A?" in the place of the order's buttons, with "Yes, cancel it" and "Keep it", which has the focus; "Accept" on a paid order that is still PLACED (only with `AUTO_ACCEPT_ON_PAYMENT=false`); no answer at all. Under 1024 px it is two columns and under 480 px one: the longest wait, then Preparing, Ready, New, Picked up.
 
 - `GET /api/orders` every 5 s: `id`, `status`, `payment_status`, `items[].name/quantity`, `placed_at`, `accepted_at`, `ready_at`, `picked_up_at`, `rider_id`.
 - `POST /api/orders/{id}/status` with READY ("Food is ready") or CANCELLED. Cancelling asks once more.
@@ -329,10 +354,14 @@ States: orders (`Board`), none (`Empty`), loading (`BoardLoading`), not up to da
 
 States: busy (`Ops`), nothing open (`Quiet`), loading (`OpsLoading`), no rider positions (`OpsFailed`: riders leave the map and their counts become "?", the rest goes on).
 
-- `GET /api/orders` as admin: `id`, `status`, `ready_at`, `rider_id`, `restaurant_id`, `pickup`.
-- `GET /api/ops/delays`: `counts`, `since`, `complete`.
+Not drawn: surge switched off, no answer at all, and the line about leftovers: "3,000 open orders are older than 60 minutes and not shown." They are not on the map, in the list or in the counts. Under 1024 px it is one column: the numbers, waiting orders, reasons, surge, and the map last.
+
+Riders are drawn on one canvas above the map, not as 500 elements. Red squares and plates are elements.
+
+- `GET /api/orders?status=…&recent=true`, all pages, as admin or viewer: `leftovers`, and of each order `id`, `status`, `ready_at`, `rider_id`, `restaurant_id`, `pickup`.
+- `GET /api/ops/delays?recent=true`: `counts`, `since`, `complete`.
 - `GET /api/ops/surge` every 2 s: `cells[].lat/lng/demand/supply/ratio/surging`, `measured_at`, `enabled`. "2 free slots" is `supply`.
-- `GET /api/ops/riders`: online riders, and offline ones who still hold an order, 2,000 at most.
+- `GET /api/ops/riders`: online riders, and offline ones who hold an order that is no leftover, 2,000 at most.
 
 ## What the API was missing
 
@@ -364,7 +393,7 @@ Not a field, but needed:
 
 ## What differs from the canvas
 
-Each picture was put next to its artboard, at 390 and 1440 px.
+Each picture was put next to its artboard, at its drawn size.
 
 | What | Why |
 |---|---|
@@ -377,14 +406,24 @@ Each picture was put next to its artboard, at 390 and 1440 px.
 | 1024 to 1439 px: the map's padding shrinks from 660 and 220 px to 560 and 120 at least | with the drawn padding, 144 px would be left for the map at 1024 |
 | 1440 px without tiles: the list stands in the text column, on flat green | not drawn |
 | The support answer and the banner at 1440 px are as wide as the column | not drawn |
+| **Demo:** "Play it for me", "Open full screen" and the band after delivery | asked for later than the canvas |
+| **Demo:** 3 riders online, and other codes and streets | the canvas has 10. Our demo creates 3, enough for two expired offers |
+| **Demo:** the last call is shortened, `GET …/offers · 200` | a whole id would fill the line |
+| **Ops:** buttons for zooming and for the whole city on the map | the canvas moves nothing. Without them the map can't be used with a keyboard |
+| **Ops:** the map's own names, and which red squares are merged | they follow from the zoom and the size of the window |
+| **Rider:** distances in steps of 10 m under 1 km | the canvas says "670 m" too. Tracking keeps its steps of 50 m |
+| Boxes on the map are 99.9% opaque | Chromium leaves the map out behind opaque ones, and draws it mirrored next to them |
+| Someone with the wrong role sees "This page is for riders" and who they are signed in as | not drawn |
 
 ## How it was checked
 
-What is built: `web/e2e` opens every state at 360, 390, 768, 1024, 1440 and 1920 px, looks for sideways scrolling, and runs axe. `make web-e2e` does it.
+What is built: `web/e2e` opens every state at 360, 390, 768, 1024, 1440 and 1920 px, looks for sideways scrolling, and runs axe at 390 and 1440 px. `keyboard.spec.ts` uses rider, board, ops and demo without a mouse, and `demo.spec.ts` plays the demo on a real server. `make web-e2e` does it all, in Chromium. `heavy.yml` runs the same in Firefox and WebKit.
+
+Ops with 500 riders who all move, on an Apple M5 at 1440 px and double density: 62.5 frames a second over 20 s, half of the time with somebody dragging the map; 99% of the frames took 18 ms or less, the longest 30 ms. `FPS=1 TILES=live make web-e2e ARGS=fps.spec.ts` measures it.
 
 The canvas:
 
 
 All artboards were rendered in Chrome and looked at. In the canvas's own runtime, served from a laptop, every one loads without an error, a missing picture or anything outside its frame. A script measured the 52 new ones: no text under 12 px, no texts or plates on top of each other, no contrast under 4.5, nothing pressable under 44 px. The map pictures come from MapLibre with live OpenFreeMap tiles and the style above.
 
-Not checked: a real phone in the sun, a screen reader, 100 moving riders, and the camera in motion. The maps on the canvas are still pictures.
+Not checked: a real phone in the sun, and a screen reader. The maps on the canvas are still pictures.

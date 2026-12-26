@@ -4,7 +4,7 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons), 7 (deployment) and 8 (rate limits, batching, surge) are merged. Step 9 part one is merged into `main`: the design of the frontend (`web/DESIGN.md`), the API for it, the foundation, tracking and home. Rider, restaurant, ops and demo pages come next, on branch `step-9c-screens`. Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
+Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons), 7 (deployment) and 8 (rate limits, batching, surge) are merged. Step 9 part one is merged into `main`: the design of the frontend (`web/DESIGN.md`), the API for it, the foundation, tracking and home. Part two is on branch `step-9c-screens`, not merged: the rider, restaurant, ops and demo pages, `?recent=true` for leftovers, and support that answers wholly in Hindi. Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
 
 Working:
 - Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
@@ -24,8 +24,9 @@ Working:
 - **Stream tests** in `internal/httpapi/track_test.go` run through the real `httpapi.Serve` with its timeouts. The load test and the goroutine count are not parallel, on purpose. Hub tests with a movable clock are in `internal/track`.
 - **Deployment** (`docker-compose.prod.yml`, `deploy/`, `scripts/`; ARCHITECTURE section 2). `deploy/on-server.sh` is the part that runs on the server, and every release brings its own copy. `scripts/verify-live.sh` checks a deployment from outside; its own checks are `test/contract/live_test.go` (build tag `live`). `test/deploy/run.sh` tries all of it against a container that stands in for the server.
 - **API for the pages**: names, `stops_before` and step times on orders and events, `?status=`, `GET /api/ops/riders`, and the role `viewer` (ARCHITECTURE sections 8 and 12). `TestViewerMayOnlyRead` in `internal/httpapi/viewer_test.go` tries every route with a viewer's token.
-- **Pages** (`web/`, `web/web.go`, `internal/httpapi/pages.go`). `src/api/stream.ts` follows an order with fetch, `src/tracking/view.ts` says what the page says, `src/map/engine.ts` moves pins and plates outside React, `src/map/place.ts` decides which plate goes where, `src/demo/script.ts` plays the home page's demo.
-- **Browser tests** (`web/e2e`): `states.ts` is the table of all states with the canvas's data, used for the checks and for the pictures in `web/screenshots`. `tracking.spec.ts` and `home.spec.ts` need a real server.
+- **Pages** (`web/`, `web/web.go`, `internal/httpapi/pages.go`). `src/api/stream.ts` follows an order with fetch, `src/tracking/view.ts` says what the page says, `src/map/engine.ts` moves pins and plates outside React, `src/map/place.ts` decides which plate goes where. `src/map/city.ts` is the ops map, with the riders on one canvas. `src/map/stops.ts` is the rider's.
+- **The demo** (`web/src/demo`): `engine.ts` makes all calls and moves the riders, `stage.ts` says from the server's answers which stage it is and whose turn, `session.ts` keeps it in `sessionStorage`. "Play it for me" takes 110s.
+- **Browser tests** (`web/e2e`): `states.ts` (tracking) and `pages.ts` (rider, restaurant, ops, demo) are the tables of all states with the canvas's data, used for the checks and for the pictures in `web/screenshots`. `tracking.spec.ts`, `home.spec.ts` and `demo.spec.ts` need a real server. Chromium in CI, Firefox and WebKit in `heavy.yml`.
 - CI: the pages (types up to date, lint, unit tests, build, Playwright with stubbed tiles), lint, shellcheck, sqlc check, tests with `-race`, the race suite 3 times with the flags on and off (20 times and the big simulation: `heavy.yml`, by hand), build, `make dev`, a short simulation, `make contract`, the demos, and the production stack with `make contract` through Caddy.
 
 ## Only a real server can prove
@@ -47,7 +48,12 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **We draw no route ahead and no invented trail** (the user's rule). A trail is only what this page has received.
 - **`EVAL_MODE` off also ends old viewer tokens** (401), not only the route.
 - **A viewer sees an order only if everybody on it is from `/api/eval/actors`** (the user agreed). So an eval order that a registered rider takes disappears for them.
-- **Unbuilt pages already return HTML**, one line and a link home, so their addresses don't change later.
+- **A leftover is an open order placed over 60 minutes ago** (the user's rule), and it is left out only on request: `?recent=true`. `/api/ops/delays` without it answers as before, because the orders that are latest would vanish from it. So those counts can still be mostly leftovers. With 3,000 leftovers each query takes under 4 ms, and no new index was needed.
+- **The demo stops after 15 minutes without a press**, or a forgotten tab would send positions for ever.
+- **The demo's clock is a small worker** (`lib/ticker.ts`), because browsers slow the timers of a hidden tab down to one a minute, and the riders would go offline while the visitor looks at a full-screen tab.
+- **The yes to sharing a position belongs to one rider** (`usePosition.ts`), so the next one to sign in on the same tab is asked again. Found by the security review.
+- **A rider's page opened by the demo never asks for the browser's position.** It hears the demo's through a `BroadcastChannel`.
+- **Each tab has its own demo**, because its accounts and tokens lie in `sessionStorage`. A reload goes on.
 - **The map's file is asked for only after the text is painted.** With both at once, Lighthouse had the ETA at 3.8s on a slow phone, afterwards at 1.8s.
 - **`web/dist` holds only `.gitkeep` in git.** `go build` and `go test` work without Node, and `web.Files()` is then nil.
 - **`tsc` doesn't run in the Dockerfile**, only in CI: releases are built on the 4 GB server. The Node stage works with 512 MB.
@@ -142,7 +148,7 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **The ETA of an order notices the rider's other order up to 5s late**, with the next read, because nobody publishes to it.
 - **While Redis hangs, a status change can take 1s longer**: publishing waits that long before it gives up.
 - **The checker guards statuses, numbers, times, promises, and "on time" about a late order.** Another false claim, such as "it's raining", is forbidden only by the prompt. It works with lists of words, so an unusual wording can slip through. Statuses are recognised in English, Hindi and Hinglish. Other scripts are thrown away, but not other languages in Latin letters.
-- **The filled-in words are English**, so the model's Hindi and Hinglish answers mix both languages: "Aapka order: accepted and being prepared."
+- **The filled-in words are English in Hinglish**: "Aapka order: accepted and being prepared." Answers in Devanagari get Hindi ones.
 - **Anybody can use up the daily limit** of the model. Then everybody gets templates until midnight UTC.
 - **The delay report looks at every candidate of 24 hours for every page**, 5,000 at most.
 - **Two orders whose offers are open at the same moment are not marked as a pair**, even if one rider gets both. Only an accepted order makes one. So of a burst, the first orders go out alone.
@@ -155,9 +161,10 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **`REFUND_DUE` is only a mark.** Nobody pays the money back, and support doesn't say that anybody will.
 - **A deployment takes the site away for about a second** (measured on the stand-in), because Caddy is replaced too. While only the app is replaced, requests wait up to 5s. Open streams are cut and browsers connect again.
 - **There are no backups** of the server's database.
-- **The demo's script runs in the visitor's tab.** Closed too early, its order stays where it was. It also needs `MOCK_PAYMENTS`; without it, the page stops at "Waiting for your payment".
-- **The text under the demo button promises ops**, which comes with `/demo`.
-- **Not tried:** a real phone, a screen reader, Safari and Firefox. The browser tests run in Chromium only.
+- **The demo runs in the visitor's tab.** Closed too early, its order stays where it was and becomes a leftover. It also needs `MOCK_PAYMENTS`.
+- **The rider, board and ops pages poll** (every 1s, every 5s, and every 2 to 10s); only tracking and the demo's customer have a stream.
+- **Not tried:** a real phone, a screen reader, and the maps in Firefox. In `heavy.yml` WebKit passes everything, and Firefox 93 of 102: GitHub's machine gives it no WebGL ("AllowWebgl2:false"), so the 8 tests that need a map fail and the pages show their list instead. The ninth (`rider no-position`) waits for the browser to refuse a position, and headless Firefox leaves the question open. Playwright's Firefox doesn't start on macOS 27.3.
+- **The CI job `production` sometimes finds port 443 taken** on GitHub's machine (twice so far). Running that job again helps.
 - **A tracking page that is opened late has no trail**, on purpose.
 - **Two traces of registered people reach a viewer**, neither with a name: `batched_with` can hold the id of an order the viewer can't see, and a test rider's `load` counts every order they carry.
 - Menus can't be changed after registration.
@@ -182,4 +189,4 @@ Three pairs were planned. The first try ran six stacks at once, overloaded Docke
 ## What's next
 
 1. **Deployment day**: `docs/DEPLOY.md`. The GitHub repository is still private, and the brief wants it public. The home page will link to it too.
-2. **Frontend, part two**: rider, restaurant, ops and demo pages. The API for them is there. Most parts are in `web/src/ui` and `web/src/map`; the script in `web/src/demo` is the start of `/demo`.
+2. **Merge step 9C** when the user asks.
