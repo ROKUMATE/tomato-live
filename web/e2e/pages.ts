@@ -19,6 +19,8 @@ export interface PageState {
   drawn?: { width: number; height: number; as: string }
   role?: string
   answers: Answers
+  /** Rider: signed in by a link, not by themselves. */
+  linked?: boolean
   /** Before the page opens. */
   before?: (page: Page) => Promise<unknown>
   /** Once it is open. */
@@ -65,7 +67,13 @@ export async function openPage(page: Page, state: PageState): Promise<World> {
   })
   await state.before?.(page)
   const role = state.role ?? ROLES[state.page]
-  await page.goto(`${PATHS[state.page]}${role ? `#t=${tokenOf(role)}` : ''}`)
+  if (state.page === 'rider' && role && !state.linked) {
+    // A token in the address would count as somebody's link.
+    await page.addInitScript((t) => sessionStorage.setItem('tomato.token', t), tokenOf(role))
+    await page.goto(PATHS.rider)
+  } else {
+    await page.goto(`${PATHS[state.page]}${role ? `#t=${tokenOf(role)}` : ''}`)
+  }
   await state.then?.(page, world)
   return world
 }
@@ -102,6 +110,11 @@ const PHONE = { width: 390, height: 844 }
 
 const rider: PageState[] = [
   { page: 'rider', name: 'explain', heading: 'Share your position', says: ['Not online', /Your browser asks you next/, 'Go online'], answers: rides([]) },
+  {
+    page: 'rider', name: 'explain-link', linked: true, heading: 'Share your position',
+    says: ['This page was opened with a link. Your position will go to the account of whoever made it. Go online only if you trust them.', 'Go online'],
+    answers: rides([]), before: standing(HERE), // an earlier yes in this tab doesn't count
+  },
   { page: 'rider', name: 'waiting', drawn: { ...PHONE, as: 'Waiting' }, heading: 'No offers now', says: [/Online, position sent \d s ago/], answers: rides([]), before: standing(HERE) },
   { page: 'rider', name: 'offer', drawn: { ...PHONE, as: 'Offer' }, heading: 'New offer', says: ['Decline', 'Accept', '670 m to the restaurant', '3.7 km on to the customer', 'In a straight line, from the restaurant'], answers: rides([], [offer]), before: standing(HERE) },
   { page: 'rider', name: 'offer-batched', heading: 'New offer', says: [/Goes together with the order you have/], answers: rides([toPickup], [{ ...offer, order_id: other.id, batched_with: mine.id }]), before: standing(HERE) },

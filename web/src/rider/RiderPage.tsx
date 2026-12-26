@@ -1,6 +1,6 @@
 import { type ReactNode, useEffect, useState } from 'react'
 import { call } from '../api/client'
-import { isPlayed } from '../api/session'
+import { isLinked, isPlayed } from '../api/session'
 import type { Offer, Order } from '../api/types'
 import { distance, readable } from '../lib/geo'
 import { clock } from '../lib/minutes'
@@ -50,6 +50,7 @@ function Explain({ share }: { share: () => void }) {
     <Words
       header="Not online"
       title="Share your position"
+      warning={isLinked() ? 'This page was opened with a link. Your position will go to the account of whoever made it. Go online only if you trust them.' : undefined}
       text="Orders go to the nearest rider, so Tomato has to know where you are: every 5 seconds, while this page is open. Customers see it only while you bring their order. Your browser asks you next."
       action={<Button size={120} onClick={share}>Go online</Button>}
     />
@@ -171,13 +172,14 @@ function Header({ text }: { text: string }) {
   )
 }
 
-function Words({ header, title, text, action }: { header: string; title: string; text: string; action?: ReactNode }) {
+function Words({ header, title, warning, text, action }: { header: string; title: string; warning?: string | undefined; text: string; action?: ReactNode }) {
   useTitle(`${title} · Tomato`)
   return (
     <Phone action={action}>
       <Header text={header} />
       <section aria-label="Status" aria-live="polite" className="px-4 pt-[22px] pb-3">
         <h1 className="text-64 font-bold tracking-[-0.02em] text-balance">{title}</h1>
+        {warning && <p className="mt-4 text-18 font-bold text-pretty">{warning}</p>}
         <p className="mt-4 text-18 font-medium text-pretty">{text}</p>
       </section>
     </Phone>

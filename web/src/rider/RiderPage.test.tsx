@@ -2,7 +2,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { signIn, signOut } from '../api/session'
+import { signIn, signOut, takeTokenFromAddress } from '../api/session'
 import type { Offer, Order } from '../api/types'
 import { order as made } from '../tracking/fixtures'
 import { RiderPage } from './RiderPage'
@@ -34,8 +34,10 @@ const press = async (name: string) => {
 const here = () => act(() => { gps.ok({ coords: { latitude: 12.957, longitude: 77.64 } } as GeolocationPosition) })
 const noSignal = () => act(() => { gps.fail({ code: 2, PERMISSION_DENIED: 1 } as GeolocationPositionError) })
 
-async function open(id = 'r1'): Promise<void> {
-  signIn(tokenOf(id))
+async function open(id = 'r1', how: 'signs in' | 'by a link' | 'reloads' = 'signs in'): Promise<void> {
+  if (how === 'signs in') signIn(tokenOf(id))
+  if (how === 'by a link') history.replaceState(null, '', `/rider#t=${tokenOf(id)}`)
+  takeTokenFromAddress()
   root = createRoot(box)
   act(() => { root.render(<QueryClientProvider client={new QueryClient()}><RiderPage /></QueryClientProvider>) })
   await wait(100)
@@ -84,6 +86,31 @@ it('asks for a position only after a tap, and asks the next rider in this tab ag
   await open('r2')
   expect(text()).toContain('Share your position')
   expect(gps.asked).toBe(2)
+})
+
+it('warns who opened it with a link before asking for a position', async () => {
+  const warning = 'Your position will go to the account of whoever made it.'
+  await open()
+  expect(text()).not.toContain(warning)
+  await press('Go online')
+  expect(gps.asked).toBe(1)
+  act(() => { root.unmount() })
+  await open('r1', 'by a link') // the same rider, who said yes before the link came
+  expect(text()).toContain(warning)
+  expect(gps.asked).toBe(1)
+  act(() => { root.unmount() })
+  await open('r1', 'reloads')
+  expect(text()).toContain(warning)
+  expect(gps.asked).toBe(1)
+  await press('Go online')
+  expect(gps.asked).toBe(2)
+  act(() => { root.unmount() })
+  await open('r1', 'reloads') // they have read it
+  expect(gps.asked).toBe(3)
+  act(() => { root.unmount() })
+  await open('r2', 'by a link')
+  expect(text()).toContain(warning)
+  expect(gps.asked).toBe(3)
 })
 
 it('keeps the trip through a tunnel', async () => {

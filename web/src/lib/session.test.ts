@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { isPlayed, pageFor, signIn, signOut, takeTokenFromAddress, token, whoIs } from '../api/session'
+import { isLinked, isPlayed, pageFor, signIn, signOut, takeTokenFromAddress, token, whoIs } from '../api/session'
 import { pageOf, returnPath } from './router'
 
 beforeEach(() => signOut())
@@ -41,6 +41,33 @@ describe('a page that the demo opens', () => {
     takeTokenFromAddress()
     signIn('d.e.f') // on the login page, without signing out
     expect(isPlayed()).toBe(false)
+  })
+})
+
+describe('a link that is not the demo\'s', () => {
+  const openLink = (address: string) => {
+    history.replaceState(null, '', address)
+    takeTokenFromAddress()
+  }
+  it('is remembered until somebody signs in or out', () => {
+    expect(isLinked()).toBe(false)
+    openLink('/rider#t=a.b.c')
+    expect(isLinked()).toBe(true)
+    expect(takeTokenFromAddress()).toBe(false) // a reload: the address has no token any more
+    expect(isLinked()).toBe(true)
+    signIn('d.e.f')
+    expect(isLinked()).toBe(false)
+    openLink('/rider#t=a.b.c')
+    signOut()
+    expect(isLinked()).toBe(false)
+  })
+  it('is not confused with the demo\'s', () => {
+    openLink(pageFor('/rider', 'a.b.c', true))
+    expect(isLinked()).toBe(false)
+    openLink('/rider#t=a.b.c&by=somebody')
+    expect([isLinked(), isPlayed()]).toEqual([true, false])
+    openLink(pageFor('/rider', 'a.b.c', true))
+    expect([isLinked(), isPlayed()]).toEqual([false, true])
   })
 })
 
