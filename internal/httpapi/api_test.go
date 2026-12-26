@@ -316,6 +316,41 @@ func TestRegisterAndLogin(t *testing.T) {
 	}
 }
 
+// Things that other clients write differently, and that can mean only one thing.
+func TestRegisterIsLenient(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t)
+	kitchen := decodeSession(t, a.do(t, "POST", "/api/auth/register", `{"role":"RESTAURANT","name":"D","email":"d@example.com","password":"correct-horse",
+		"location":{"lat":"12.97","lon":77.59},"prep_minutes":"20","menu":[{"name":"Tea","price":"10.50"}]}`, ""), http.StatusCreated)
+	if kitchen.User.Role != auth.Restaurant {
+		t.Errorf("the role is %q", kitchen.User.Role)
+	}
+	if n := scan[int](t, a, `SELECT count(*) FROM restaurants WHERE id = $1 AND lat = 12.97 AND lng = 77.59 AND prep_minutes = 20
+		AND (menu->0->>'price')::numeric = 10.5`, kitchen.User.ID); n != 1 {
+		t.Error("the restaurant is not as sent")
+	}
+	courier := decodeSession(t, a.do(t, "POST", "/api/auth/register", strings.Replace(registerRider, `"name"`, `"capacity":"3","name"`, 1), ""), http.StatusCreated)
+	if n := scan[int](t, a, `SELECT capacity FROM riders WHERE id = $1`, courier.User.ID); n != 3 {
+		t.Errorf("the capacity is %d, want 3", n)
+	}
+}
+
+// A slash at the end is no other path: not for the route, nor for who may use it.
+func TestTrailingSlash(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t)
+	created := decodeSession(t, a.do(t, "POST", "/api/auth/register/", registerCustomer, ""), http.StatusCreated)
+	decode[map[string]any](t, a.do(t, "GET", "/api/orders/", "", created.Token), http.StatusOK)
+	decode[map[string]any](t, a.do(t, "GET", "/api/orders/?status=READY", "", created.Token), http.StatusOK)
+	assertError(t, a.do(t, "GET", "/api/orders/", "", ""), http.StatusUnauthorized, "UNAUTHORIZED")
+	assertError(t, a.do(t, "GET", "/api/orders/"+uuid.NewString()+"/", "", created.Token), http.StatusNotFound, "ORDER_NOT_FOUND")
+	assertError(t, a.do(t, "GET", "/api/ops/riders/", "", created.Token), http.StatusForbidden, "FORBIDDEN")
+	assertError(t, a.do(t, "GET", "/api/auth/login/", "", ""), http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED")
+	for _, path := range []string{"/api/", "/api//", "/api/nope/", "/api/orders//", "/api/orders%2F"} {
+		assertError(t, a.do(t, "GET", path, "", created.Token), http.StatusNotFound, "NOT_FOUND")
+	}
+}
+
 func TestPasswordIsStoredHashed(t *testing.T) {
 	t.Parallel()
 	a := newAPI(t)
@@ -342,8 +377,10 @@ func TestLoginRejectsWrongCredentials(t *testing.T) {
 func TestRegisterAsAdminIsRejected(t *testing.T) {
 	t.Parallel()
 	a := newAPI(t)
-	rec := a.do(t, "POST", "/api/auth/register", `{"role":"admin","name":"Eve","email":"eve@example.com","password":"correct-horse"}`, "")
-	assertError(t, rec, http.StatusForbidden, "ADMIN_SIGNUP_FORBIDDEN")
+	for _, role := range []string{"admin", "ADMIN", " Admin "} {
+		rec := a.do(t, "POST", "/api/auth/register", `{"role":"`+role+`","name":"Eve","email":"eve@example.com","password":"correct-horse"}`, "")
+		assertError(t, rec, http.StatusForbidden, "ADMIN_SIGNUP_FORBIDDEN")
+	}
 	var n int
 	if err := a.pool.QueryRow(t.Context(), `SELECT count(*) FROM users`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("%d users were created, %v", n, err)
@@ -367,6 +404,9 @@ func TestInvalidBodyIs400WithFieldDetails(t *testing.T) {
 		fields                 []string
 	}{
 		{"empty object", register, `{}`, "VALIDATION_FAILED", []string{"role", "name", "email", "password"}},
+		{"viewer in capitals", register, strings.Replace(registerCustomer, "customer", "VIEWER", 1), "VALIDATION_FAILED", []string{"role"}},
+		{"capacity that is not a number", register, strings.Replace(registerRider, `"name"`, `"capacity":"two","name"`, 1), "VALIDATION_FAILED", []string{"capacity"}},
+		{"half a minute to cook", register, strings.Replace(registerRestaurant, `"name"`, `"prep_minutes":0.5,"name"`, 1), "VALIDATION_FAILED", []string{"prep_minutes"}},
 		{"unknown role", register, strings.Replace(registerCustomer, "customer", "chef", 1), "VALIDATION_FAILED", []string{"role"}},
 		{"bad email", register, strings.Replace(registerCustomer, "Asha@Example.com", "asha", 1), "VALIDATION_FAILED", []string{"email"}},
 		{"short password", register, strings.Replace(registerCustomer, "correct-horse", "short", 1), "VALIDATION_FAILED", []string{"password"}},

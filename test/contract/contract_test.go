@@ -59,6 +59,7 @@ func TestBrief(t *testing.T) {
 	t.Run("Docs", docs)
 	t.Run("Hook_eval_actors", evalActors)
 	t.Run("Hook_rider_offers", riderOffers)
+	t.Run("Two_ways_to_write_it", twoWays)
 	t.Run("G2_simulator", simulator)
 }
 

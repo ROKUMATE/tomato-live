@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+
+	"github.com/ROKUMATE/tomato-live/internal/platform/lenient"
 )
 
 const (
@@ -19,17 +21,18 @@ type Point struct {
 }
 
 // Input is a position as a client sends it, where either half may be missing.
-// The long names are aliases of the short ones, which win.
+// The other names are aliases of lat and lng, which win.
 type Input struct {
-	Lat       *float64 `json:"lat"`
-	Lng       *float64 `json:"lng"`
-	Latitude  *float64 `json:"latitude"`
-	Longitude *float64 `json:"longitude"`
+	Lat       *lenient.Float `json:"lat"`
+	Lng       *lenient.Float `json:"lng"`
+	Lon       *lenient.Float `json:"lon"`
+	Latitude  *lenient.Float `json:"latitude"`
+	Longitude *lenient.Float `json:"longitude"`
 }
 
 // Empty reports whether in has no coordinate at all.
 func (in Input) Empty() bool {
-	return in.Lat == nil && in.Lng == nil && in.Latitude == nil && in.Longitude == nil
+	return in.Lat == nil && in.Lng == nil && in.Lon == nil && in.Latitude == nil && in.Longitude == nil
 }
 
 // Point returns the position. It adds what is wrong with it to problems, as
@@ -40,21 +43,23 @@ func (in Input) Point(field string, problems map[string]string) Point {
 	}
 	return Point{
 		Lat: degrees(field+"lat", 90, problems, in.Lat, in.Latitude),
-		Lng: degrees(field+"lng", 180, problems, in.Lng, in.Longitude),
+		Lng: degrees(field+"lng", 180, problems, in.Lng, in.Lon, in.Longitude),
 	}
 }
 
-func degrees(field string, limit float64, problems map[string]string, names ...*float64) float64 {
+func degrees(field string, limit float64, problems map[string]string, names ...*lenient.Float) float64 {
+	problem := "is missing, and "
 	for _, v := range names {
 		if v == nil {
 			continue
 		}
-		if *v < -limit || *v > limit {
-			break
+		if at := float64(*v); -limit <= at && at <= limit { // NaN is outside
+			return at
 		}
-		return *v
+		problem = ""
+		break
 	}
-	problems[field] = fmt.Sprintf("must be between -%g and %g", limit, limit)
+	problems[field] = fmt.Sprintf("%smust be a number between -%g and %g", problem, limit, limit)
 	return 0
 }
 

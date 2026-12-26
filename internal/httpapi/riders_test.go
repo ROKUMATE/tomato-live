@@ -29,9 +29,11 @@ func TestPing(t *testing.T) {
 	rider.Token = a.token(t, rider.ID, auth.Rider)
 
 	for name, body := range map[string]string{
-		"short names":    `{"lat":12.97,"lng":77.59}`,
-		"long names":     `{"latitude":12.97,"longitude":77.59}`,
-		"unknown fields": `{"lat":12.97,"lng":77.59,"ts":1,"rider_id":"someone else"}`,
+		"short names":     `{"lat":12.97,"lng":77.59}`,
+		"long names":      `{"latitude":12.97,"longitude":77.59}`,
+		"numbers as text": `{"lat":"12.97","lng":"77.59"}`,
+		"lon":             `{"lat":12.97,"lon":77.59}`,
+		"unknown fields":  `{"lat":12.97,"lng":77.59,"ts":1,"rider_id":"someone else"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			decode[map[string]any](t, a.ping(t, rider, body), http.StatusOK)
@@ -50,7 +52,9 @@ func TestPing(t *testing.T) {
 		"off the map":      {`{"lat":91,"lng":181}`, []string{"lat", "lng"}},
 		"beyond Redis GEO": {`{"lat":85.06,"lng":1}`, []string{"lat"}},
 		"far south":        {`{"lat":-85.06,"lng":1}`, []string{"lat"}},
-		"text":             {`{"lat":"12.97","lng":77.59}`, []string{"lat"}},
+		"a word":           {`{"lat":"north","lng":77.59}`, []string{"lat"}},
+		"null as text":     {`{"lat":"null","lng":77.59}`, []string{"lat"}},
+		"NaN":              {`{"lat":"NaN","lng":"Inf"}`, []string{"lat", "lng"}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			assertFields(t, assertError(t, a.ping(t, rider, tt.body), http.StatusBadRequest, "VALIDATION_FAILED"), tt.fields...)

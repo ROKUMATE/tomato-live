@@ -50,7 +50,7 @@ type Deps struct {
 // openapi.yaml, or TestEveryRouteIsDocumented fails.
 func NewRouter(d Deps) *chi.Mux {
 	r := chi.NewRouter()
-	r.Use(requestID, accessLog, recoverPanic)
+	r.Use(requestID, accessLog, recoverPanic, trimSlash)
 	r.NotFound(notFound)
 	r.MethodNotAllowed(methodNotAllowed)
 

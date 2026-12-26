@@ -15,6 +15,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
 	"github.com/ROKUMATE/tomato-live/internal/menu"
 	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
+	"github.com/ROKUMATE/tomato-live/internal/platform/lenient"
 	"github.com/ROKUMATE/tomato-live/internal/platform/money"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
 )
@@ -40,10 +41,10 @@ type registerRequest struct {
 	// Required for restaurants, optional for customers.
 	Location *geo.Input `json:"location"`
 	// Restaurants only.
-	PrepMinutes *int32            `json:"prep_minutes"`
+	PrepMinutes *lenient.Int      `json:"prep_minutes"`
 	Menu        []menuItemRequest `json:"menu"`
 	// Riders only.
-	Capacity *int32 `json:"capacity"`
+	Capacity *lenient.Int `json:"capacity"`
 
 	// Set by normalize.
 	point geo.Point
@@ -57,6 +58,7 @@ type menuItemRequest struct {
 
 // normalize cleans the input, fills in defaults and reports what is wrong.
 func (in *registerRequest) normalize() error {
+	in.Role = Role(strings.ToLower(strings.TrimSpace(string(in.Role))))
 	if in.Role == Admin {
 		return errAdminSignup
 	}
@@ -84,19 +86,19 @@ func (in *registerRequest) normalize() error {
 	case Restaurant:
 		// Orders copy the pickup point from here, so dispatch can't work without it.
 		if in.Location == nil {
-			problems["location"] = "restaurants must send lat and lng"
+			problems["location"] = "is required for restaurants: an object with lat and lng"
 		}
 		in.menu = parseMenu(in.Menu, problems)
 		if in.PrepMinutes == nil {
-			in.PrepMinutes = new(int32(defaultPrepMinutes))
+			in.PrepMinutes = new(lenient.Int(defaultPrepMinutes))
 		} else if *in.PrepMinutes < 0 || *in.PrepMinutes > maxPrepMinutes {
-			problems["prep_minutes"] = "must be between 0 and 240"
+			problems["prep_minutes"] = "must be a whole number between 0 and 240"
 		}
 	case Rider:
 		if in.Capacity == nil {
-			in.Capacity = new(int32(defaultCapacity))
+			in.Capacity = new(lenient.Int(defaultCapacity))
 		} else if *in.Capacity < 1 || *in.Capacity > maxCapacity {
-			problems["capacity"] = "must be between 1 and 10"
+			problems["capacity"] = "must be a whole number between 1 and 10"
 		}
 	}
 	return problems.Err()
@@ -114,7 +116,7 @@ func parseMenu(items []menuItemRequest, problems respond.Fields) menu.Menu {
 		if n := utf8.RuneCountInString(out[i].Name); n == 0 || n > maxNameRunes || strings.ContainsFunc(out[i].Name, unicode.IsControl) {
 			problems[field+".name"] = "must be 1 to 100 characters"
 		}
-		price, err := money.Parse(string(item.Price))
+		price, err := money.Parse(lenient.Text(item.Price))
 		if err != nil || price <= 0 {
 			problems[field+".price"] = "must be a number above 0 with at most 2 decimals"
 		}

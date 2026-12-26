@@ -565,6 +565,7 @@ func TestWhoMayFollow(t *testing.T) {
 	for _, other := range []actor{c.Customers[1], c.Restaurants[1], c.Riders[0]} {
 		assertError(t, a.do(t, "GET", track, "", other.Token), http.StatusForbidden, "NOT_YOURS")
 		assertError(t, a.do(t, "GET", track+"?access_token="+other.Token, "", ""), http.StatusForbidden, "NOT_YOURS")
+		assertError(t, a.do(t, "GET", track+"?token="+other.Token, "", ""), http.StatusForbidden, "NOT_YOURS")
 	}
 	token := c.Customers[0].Token
 	assertError(t, a.do(t, "GET", track, "", ""), http.StatusUnauthorized, "UNAUTHORIZED")
@@ -591,7 +592,7 @@ func TestQueryTokenWorksNowhereElse(t *testing.T) {
 		checked++
 		method, path, _ := strings.Cut(route, " ")
 		path = strings.NewReplacer("{id}", uuid.NewString(), "{offerId}", uuid.NewString()).Replace(path)
-		rec := a.do(t, method, path+"?access_token="+admin, "{}", "")
+		rec := a.do(t, method, path+"?access_token="+admin+"&token="+admin, "{}", "")
 		if rec.Code != http.StatusUnauthorized {
 			t.Errorf("%s: got %d with a token in the query", route, rec.Code)
 		}
@@ -635,10 +636,13 @@ func TestNoTokenInTheLogs(t *testing.T) {
 	s := follow(t, http.DefaultClient, base, ids[0], tokens[0])
 	s.nextOf("snapshot")
 	for _, path := range []string{
-		"/api/orders/" + ids[0].String() + "/track?access_token=" + tokens[1],       // 403
-		"/api/orders/" + ids[0].String() + "/track?access_token=" + tokens[0] + "x", // 401
-		"/api/orders/" + ids[0].String() + "?access_token=" + tokens[0],             // not on this route
-		"/test/leaky?a=1&access_token=" + tokens[0],
+		"/api/orders/" + ids[0].String() + "/track?access_token=" + tokens[1],                          // 403
+		"/api/orders/" + ids[0].String() + "/track?access_token=" + tokens[0] + "x",                    // 401
+		"/api/orders/" + ids[0].String() + "?access_token=" + tokens[0],                                // not on this route
+		"/api/orders/" + ids[0].String() + "/track?token=" + tokens[1],                                 // 403
+		"/api/orders/" + ids[0].String() + "/track/?access_token=" + tokens[1] + "&token=" + tokens[0], // 403
+		"/api/orders/" + ids[0].String() + "?token=" + tokens[0],                                       // not on this route
+		"/test/leaky?a=1&access_token=" + tokens[0] + "&token=" + tokens[1],
 	} {
 		req, err := http.NewRequestWithContext(t.Context(), "GET", base+path, nil)
 		if err != nil {

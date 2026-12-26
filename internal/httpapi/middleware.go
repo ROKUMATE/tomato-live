@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"regexp"
 	"runtime/debug"
+	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5/middleware"
@@ -69,6 +70,21 @@ func accessLog(next http.Handler) http.Handler {
 			hungUp = true
 			panic(http.ErrAbortHandler)
 		}
+	})
+}
+
+// trimSlash takes the slash off the end of an API path, because some clients put one
+// there. It changes the request itself and comes before the router, so that the rights
+// of a viewer and the limits go by the same path as the route. A redirect would turn a
+// POST into a GET.
+func trimSlash(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if path := r.URL.EscapedPath(); len(path) > len("/api/") && strings.HasPrefix(path, "/api/") && strings.HasSuffix(path, "/") {
+			r = r.Clone(r.Context())
+			r.URL.Path = strings.TrimSuffix(r.URL.Path, "/")
+			r.URL.RawPath = strings.TrimSuffix(r.URL.RawPath, "/")
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 

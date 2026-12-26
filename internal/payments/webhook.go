@@ -15,6 +15,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
 	"github.com/ROKUMATE/tomato-live/internal/orders"
 	"github.com/ROKUMATE/tomato-live/internal/platform/clock"
+	"github.com/ROKUMATE/tomato-live/internal/platform/lenient"
 	"github.com/ROKUMATE/tomato-live/internal/platform/money"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
 )
@@ -51,8 +52,8 @@ func NewService(pool *pgxpool.Pool, cfg Config, now clock.Clock) *Service {
 }
 
 type event struct {
-	ID   string    `json:"id"`
-	Data eventData `json:"data"`
+	ID   json.RawMessage `json:"id"`
+	Data eventData       `json:"data"`
 }
 
 type eventData struct {
@@ -95,6 +96,9 @@ func (s *Service) receive(ctx context.Context, body []byte) (duplicate bool, err
 	if err := respond.Unmarshal(body, &kind); err != nil {
 		return false, err
 	}
+	if kind.Type == "" {
+		return false, respond.Fields{"type": "is required, like " + paymentSuccess}.Err()
+	}
 	if kind.Type != paymentSuccess {
 		return false, nil // not ours to act on, and an error would only make them retry
 	}
@@ -103,10 +107,11 @@ func (s *Service) receive(ctx context.Context, body []byte) (duplicate bool, err
 		return false, err
 	}
 	problems := respond.Fields{}
-	if e.ID == "" || len(e.ID) > maxEventIDBytes || strings.ContainsFunc(e.ID, unicode.IsControl) {
+	id, _ := lenient.ID(e.ID)
+	if id == "" || len(id) > maxEventIDBytes || strings.ContainsFunc(id, unicode.IsControl) {
 		problems["id"] = "must be 1 to 255 characters"
 	}
-	amount, err := money.Parse(string(e.Data.Amount))
+	amount, err := money.Parse(lenient.Text(e.Data.Amount))
 	if err != nil {
 		problems["data.amount"] = "must be a number with at most 2 decimals"
 	}
@@ -119,7 +124,7 @@ func (s *Service) receive(ctx context.Context, body []byte) (duplicate bool, err
 	}
 
 	err = pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
-		duplicate, err = s.apply(ctx, tx, e.ID, orderID, amount)
+		duplicate, err = s.apply(ctx, tx, id, orderID, amount)
 		return err
 	})
 	if err == nil && !duplicate {

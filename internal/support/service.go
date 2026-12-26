@@ -7,6 +7,7 @@
 package support
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"log/slog"
@@ -73,6 +74,7 @@ func (s *Service) Routes(r chi.Router) {
 type askRequest struct {
 	Question     string `json:"question"`
 	Message      string `json:"message"` // alias
+	Query        string `json:"query"`   // alias
 	OrderID      string `json:"order_id"`
 	OrderIDAlias string `json:"orderId"`
 }
@@ -97,10 +99,7 @@ func (s *Service) handleAsk(w http.ResponseWriter, r *http.Request) {
 		respond.Error(ctx, w, err)
 		return
 	}
-	question := strings.TrimSpace(in.Question)
-	if question == "" {
-		question = strings.TrimSpace(in.Message)
-	}
+	question := cmp.Or(strings.TrimSpace(in.Question), strings.TrimSpace(in.Message), strings.TrimSpace(in.Query))
 	if n := utf8.RuneCountInString(question); n == 0 || n > maxQuestionRunes {
 		respond.Error(ctx, w, respond.Fields{"question": "must have 1 to " + strconv.Itoa(maxQuestionRunes) + " characters"}.Err())
 		return

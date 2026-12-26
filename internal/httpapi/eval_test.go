@@ -100,6 +100,11 @@ func TestEvalActorsShape(t *testing.T) {
 		}
 	}
 
+	text := a.do(t, "POST", "/api/eval/actors", `{"riders":"2","restaurants":"1","customers":"1","near":{"lat":"12.9","lng":"77.5"},"rider_capacity":"3"}`, "")
+	if got := decode[city](t, text, http.StatusCreated); len(got.Riders) != 2 || len(got.Restaurants) != 1 || len(got.Customers) != 1 {
+		t.Errorf("numbers as text: %s", text.Body)
+	}
+
 	empty := a.do(t, "POST", "/api/eval/actors", `{"near":{"lat":12.9,"lng":77.5}}`, "")
 	if got := empty.Body.String(); got != `{"riders":[],"restaurants":[],"customers":[]}`+"\n" {
 		t.Errorf("no actors: %s", got)
@@ -143,6 +148,8 @@ func TestEvalActorsLimits(t *testing.T) {
 		`{"riders":1,"near":{"lat":89,"lng":1}}`:                   "near.lat",
 		`{"riders":1,"near":{"lat":1,"lng":1},"rider_capacity":0}`: "rider_capacity",
 		`{"riders":"many","near":{"lat":1,"lng":1}}`:               "riders",
+		`{"riders":1.5,"near":{"lat":1,"lng":1}}`:                  "riders",
+		`{"riders":"1001","near":{"lat":1,"lng":1}}`:               "riders",
 	} {
 		assertFields(t, assertError(t, a.do(t, "POST", "/api/eval/actors", body, ""), http.StatusBadRequest, "VALIDATION_FAILED"), field)
 	}

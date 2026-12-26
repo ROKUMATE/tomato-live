@@ -239,6 +239,8 @@ func TestOrderPricing(t *testing.T) {
 		{"by name, any case", `{"name":"masala dosa"}`, "110.50", "110.50"},
 		{"client price for a name", `{"name":"Masala Dosa","quantity":2,"price":99.99}`, "199.98", "221"},
 		{"aliases", `{"name":"Masala Dosa","qty":3,"unit_price":10.10}`, "30.30", "331.50"},
+		{"more aliases", `{"menuItemId":"m2","quantity":2}`, "40", "40"},
+		{"numbers as text", `{"name":"Masala Dosa","quantity":"3","unitPrice":"10.10"}`, "30.30", "331.50"},
 		{"unknown item with a price", `{"name":"Sushi","price":500}`, "500", ""},
 		{"unknown item without one", `{"name":"Sushi","quantity":2}`, "221", ""},
 		{"unknown id", `{"menu_item_id":"m9"}`, "110.50", ""},
@@ -290,6 +292,7 @@ func TestDropoff(t *testing.T) {
 	}
 	for name, field := range map[string]string{
 		"dropoff": "dropoff", "delivery_location": "delivery_location", "delivery_address": "delivery_address", "drop": "drop",
+		"dropoff_location": "dropoff_location", "destination": "destination", "location": "location", "address": "address",
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := decode[order](t, a.place(t, home.Token, uuid.NewString(), body(`,"`+field+`":{"lat":12.5,"lng":77.5}`)), http.StatusCreated)
@@ -300,12 +303,17 @@ func TestDropoff(t *testing.T) {
 			if got.Dropoff.Lat != 12.5 || got.Dropoff.Lng != 77.5 {
 				t.Errorf("with the long names it goes to %+v", got.Dropoff)
 			}
+			got = decode[order](t, a.place(t, home.Token, uuid.NewString(), body(`,"`+field+`":{"lat":"12.5","lon":"77.5"}`)), http.StatusCreated)
+			if got.Dropoff.Lat != 12.5 || got.Dropoff.Lng != 77.5 {
+				t.Errorf("with text and lon it goes to %+v", got.Dropoff)
+			}
 		})
 	}
 	for name, field := range map[string]string{
 		"none":                      ``,
 		"null":                      `,"dropoff":null`,
 		"address as text":           `,"delivery_address":"12 MG Road"`,
+		"short address as text":     `,"address":"12 MG Road"`,
 		"address as text in fields": `,"delivery_address":{"street":"12 MG Road"}`,
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -326,11 +334,11 @@ func TestDropoffAsText(t *testing.T) {
 		a := newAPIWith(t, options{evalOff: evalOff})
 		restaurant := a.registerActor(t, strings.Replace(registerRestaurant, `"name"`, testMenu+`,"name"`, 1))
 		home := a.registerActor(t, strings.Replace(registerCustomer, `"name"`, `"location":{"lat":1.5,"lng":2.5},"name"`, 1))
-		for _, field := range []string{"dropoff", "delivery_location", "drop", "delivery_address"} {
+		for _, field := range []string{"dropoff", "delivery_location", "drop", "location", "delivery_address", "address"} {
 			t.Run(fmt.Sprintf("%s, eval mode %t", field, !evalOff), func(t *testing.T) {
 				rec := a.place(t, home.Token, uuid.NewString(),
 					fmt.Sprintf(`{"restaurant_id":%q,"items":[{"name":"Chai"}],%q:"12 MG Road"}`, restaurant.ID, field))
-				if evalOff && field != "delivery_address" {
+				if evalOff && !strings.HasSuffix(field, "address") {
 					assertFields(t, assertError(t, rec, http.StatusBadRequest, "VALIDATION_FAILED"), field)
 					return
 				}
@@ -362,7 +370,12 @@ func TestInvalidOrders(t *testing.T) {
 		{"negative quantity", strings.Replace(valid, `:2`, `:-1`, 1), []string{"items[0].quantity"}},
 		{"3 decimals", strings.Replace(valid, `120`, `1.005`, 1), []string{"items[0].price"}},
 		{"negative price", strings.Replace(valid, `120`, `-1`, 1), []string{"items[0].price"}},
-		{"price as text", strings.Replace(valid, `120`, `"120"`, 1), []string{"items[0].price"}},
+		{"price as a word", strings.Replace(valid, `120`, `"free"`, 1), []string{"items[0].price"}},
+		{"3 decimals as text", strings.Replace(valid, `120`, `"1.005"`, 1), []string{"items[0].price"}},
+		{"null as text", strings.Replace(valid, `120`, `"null"`, 1), []string{"items[0].price"}},
+		{"quantity as a word", strings.Replace(valid, `:2`, `:"two"`, 1), []string{"items[0].quantity"}},
+		{"half a dosa", strings.Replace(valid, `:2`, `:1.5`, 1), []string{"items[0].quantity"}},
+		{"dropoff as words", strings.Replace(valid, `"lat":12.98`, `"lat":"north"`, 1), []string{"dropoff.lat"}},
 		{"total over the limit", strings.Replace(valid, `120`, `9999999999`, 1), []string{"items"}},
 		{"half a dropoff", strings.Replace(valid, `"lat":12.98,`, ``, 1), []string{"dropoff.lat"}},
 		{"control character", strings.Replace(valid, `Masala`, `\u0000`, 1), []string{"items[0].name"}},

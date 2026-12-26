@@ -133,7 +133,15 @@ An assigned order stays READY with `rider_id` set. Don't invent an ASSIGNED stat
 {"restaurant_id": "…", "items": [{"name": "Masala Dosa", "quantity": 2, "price": 120}], "dropoff": {"lat": 12.97, "lng": 77.59}}
 ```
 
-Aliases: `restaurantId`; `item_id`, `id` (for `menu_item_id`); `qty`; `unit_price`; `delivery_location`, `delivery_address`, `drop`; and `latitude`, `longitude` in every position. Missing dropoff uses the customer's stored address (`customers`), and with neither it is a 400. A `delivery_address` sent as text has no coordinates, so it is ignored like an unknown field. Text in `dropoff`, `delivery_location` or `drop` is a mistake: a 400, except in EVAL_MODE, which ignores it. `menu_item_id` always uses the server's menu price. Client-supplied prices are honoured only in EVAL_MODE, and an item with no price there uses the restaurant's default menu price, which is that of the first dish on its menu. Outside EVAL_MODE, unknown items are a 400. Say this in the README, since trusting client prices in production would be a real bug.
+Aliases: `restaurantId`; `menuItemId`, `item_id`, `id` (for `menu_item_id`); `qty`; `unit_price`, `unitPrice`; `delivery_location`, `delivery_address`, `drop`, `dropoff_location`, `destination`, `location`, `address`; and `latitude`, `longitude`, `lon` in every position. Missing dropoff uses the customer's stored address (`customers`), and with neither it is a 400. A `delivery_address` or `address` sent as text has no coordinates, so it is ignored like an unknown field. Text in any of the others is a mistake: a 400, except in EVAL_MODE, which ignores it. `menu_item_id` always uses the server's menu price. Client-supplied prices are honoured only in EVAL_MODE, and an item with no price there uses the restaurant's default menu price, which is that of the first dish on its menu. Outside EVAL_MODE, unknown items are a 400. Say this in the README, since trusting client prices in production would be a real bug.
+
+**Two ways to write the same thing.** The brief leaves these open, so on every route both work:
+
+- **A number may also be text**, `"2"` for `2`: positions, quantities, prices, counts, capacities, and the webhook's `amount`. What isn't a number stays a 400 (`"two"`, `"null"`, `1.5` dishes), and money stays exact. The webhook's event `id` may be a number.
+- **A path under `/api/` may end in a slash.** It is taken off before routing, so the rights of a viewer and the rate limits see the same path.
+- **A role may be in capitals** at registration. Admin and viewer are refused in any spelling.
+
+Not accepted, because a guess could be wrong: a webhook amount in paise, which is a 422 `AMOUNT_MISMATCH`.
 
 ## 6. Rider locations
 
@@ -263,7 +271,7 @@ The same rider repeating a successful accept gets 200 with the same body, becaus
 - **No status is skipped.** A payment, ACCEPTED and READY may commit within milliseconds, so one read can find several steps. The feed sends each of them, in order.
 - **Slow clients.** Each client has a queue that never blocks the feed. It keeps every status, of which an order has only a few, and only the newest location and ETA. A status throws away the location that waits before it, so an old status can't follow a new one.
 - `: ping` comment every 15s, `X-Accel-Buffering: no`, flush after each event. The server's read and write timeouts are off on this route. Instead every write has 10s, or a client that stops reading would hold a goroutine for ever. Send the final status, then close on DELIVERED or CANCELLED. A shutdown closes all streams first, because `http.Server.Shutdown` would wait for them.
-- Auth by `Authorization` header, or `?access_token=` because `EventSource` can't set headers. Only this route reads that parameter, and it is taken out of the URL before anything can log it.
+- Auth by `Authorization` header, or `?access_token=` because `EventSource` can't set headers (`?token=` works too). Only this route reads those parameters, and they are taken out of the URL before anything can log it.
 - Rider location is visible only to that order's customer, rider, restaurant and admins, and only until the order is finished. Otherwise a customer could follow the rider to the next one's home.
 - `GET /api/orders/{id}` has the same `rider`, `eta_seconds` and `eta_at`. Without Redis, the rider has no position.
 
@@ -285,7 +293,7 @@ With two orders, the rider delivers what they carry before the next pickup, and 
 6. Amount ≠ total: 422 and roll back, so a corrected event with the same id can still work.
 7. Already paid by another event: keep the record, change nothing, 200. Cancelled order: `REFUND_DUE`, 200. Otherwise mark paid and move PLACED to ACCEPTED.
 
-Correctly signed events of any other type get 200 and do nothing.
+Correctly signed events of any other type get 200 and do nothing. One without a `type` is no event, so it gets a 400.
 
 **Why the lock comes first.** The foreign key makes the insert take a `KEY SHARE` lock on the order. Two different events for one order can both hold that lock, and then each waits for the other before it can have `FOR UPDATE`: a deadlock. Locking first also keeps the order → offer → rider rule of section 7.
 
@@ -296,7 +304,7 @@ Test vector, secret `whsec_aiopen_r2_test`, `t=1700000000`, body `{"id":"evt_1"}
 
 ## 10. AI support
 
-`POST /api/support/ask {"question", "order_id"?}` (aliases `message` and `orderId`). No order id: use the caller's most recent order, and if they have none, say so kindly with a 200. Someone else's or an unknown order id: 404.
+`POST /api/support/ask {"question", "order_id"?}` (aliases `message`, `query` and `orderId`). No order id: use the caller's most recent order, and if they have none, say so kindly with a 200. Someone else's or an unknown order id: 404.
 
 **The model words the answer, our code states the facts.** The model writes placeholders, `{{status}}`, `{{eta}}` and `{{delay_reason}}`, and our code fills them in after checking the text. Response:
 
@@ -320,7 +328,7 @@ Test vector, secret `whsec_aiopen_r2_test`, `t=1700000000`, body `{"id":"evt_1"}
 | `RESTAURANT_SLOW` | From accepted to ready, less the prep time. Also a paid order that the restaurant has not accepted |
 | `NO_RIDER_AVAILABLE` | From ready until a rider took it, less the time in which an offer was open |
 | `RIDERS_NOT_RESPONDING` | The time in which offers were open that ran out or were declined |
-| `RIDER_OFFLINE` | Since the rider's last ping, once that is more than `OFFLINE_AFTER` ago |
+| `RIDER_OFFLINE` | Since the rider's last ping, once that is more than `OFFLINE_AFTER` ago. Since the assignment, if there never was one. Not when Redis is down, because then nobody knows |
 | `RIDER_SLOW` | From assigned to delivered (or to the ETA), less the handoff, the ride that was planned, and the time offline |
 
 Each comes with its evidence ("ready at 14:02, first offer at 14:09, no free rider nearby", in UTC). An order whose food is just ready can be running late although nothing has cost time yet, because its ETA counts the way of a rider who has yet to be found. That is `NO_RIDER_AVAILABLE` too.

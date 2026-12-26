@@ -20,6 +20,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
 	"github.com/ROKUMATE/tomato-live/internal/menu"
 	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
+	"github.com/ROKUMATE/tomato-live/internal/platform/lenient"
 	"github.com/ROKUMATE/tomato-live/internal/platform/money"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
@@ -42,17 +43,23 @@ type createRequest struct {
 	DeliveryLocation json.RawMessage `json:"delivery_location"`
 	DeliveryAddress  json.RawMessage `json:"delivery_address"`
 	Drop             json.RawMessage `json:"drop"`
+	DropoffLocation  json.RawMessage `json:"dropoff_location"`
+	Destination      json.RawMessage `json:"destination"`
+	Location         json.RawMessage `json:"location"`
+	Address          json.RawMessage `json:"address"`
 }
 
 type itemRequest struct {
-	MenuItemID json.RawMessage `json:"menu_item_id"`
-	ItemID     json.RawMessage `json:"item_id"`
-	ID         json.RawMessage `json:"id"`
-	Name       string          `json:"name"`
-	Quantity   *int            `json:"quantity"`
-	Qty        *int            `json:"qty"`
-	Price      json.RawMessage `json:"price"`
-	UnitPrice  json.RawMessage `json:"unit_price"`
+	MenuItemID      json.RawMessage `json:"menu_item_id"`
+	MenuItemIDAlias json.RawMessage `json:"menuItemId"`
+	ItemID          json.RawMessage `json:"item_id"`
+	ID              json.RawMessage `json:"id"`
+	Name            string          `json:"name"`
+	Quantity        *lenient.Int    `json:"quantity"`
+	Qty             *lenient.Int    `json:"qty"`
+	Price           json.RawMessage `json:"price"`
+	UnitPrice       json.RawMessage `json:"unit_price"`
+	UnitPriceAlias  json.RawMessage `json:"unitPrice"`
 }
 
 // draft is a createRequest that passed validation.
@@ -100,8 +107,8 @@ func (in createRequest) validate(evalMode bool) (draft, error) {
 
 func (in itemRequest) validate(field string, problems respond.Fields) draftItem {
 	item := draftItem{name: strings.TrimSpace(in.Name), quantity: 1}
-	for _, raw := range []json.RawMessage{in.MenuItemID, in.ItemID, in.ID} {
-		id, ok := menuItemID(raw)
+	for _, raw := range []json.RawMessage{in.MenuItemID, in.MenuItemIDAlias, in.ItemID, in.ID} {
+		id, ok := lenient.ID(raw)
 		if !ok {
 			problems[field+".menu_item_id"] = "must be a string"
 			return item
@@ -123,16 +130,16 @@ func (in itemRequest) validate(field string, problems respond.Fields) draftItem 
 		problems[field+".name"] = "must be at most 200 characters, with no control characters"
 	}
 	if q := first(in.Quantity, in.Qty); q != nil {
-		item.quantity = *q
+		item.quantity = int(*q)
 	}
 	if item.quantity < 1 || item.quantity > maxQuantity {
-		problems[field+".quantity"] = fmt.Sprintf("must be between 1 and %d", maxQuantity)
+		problems[field+".quantity"] = fmt.Sprintf("must be a whole number between 1 and %d", maxQuantity)
 	}
-	for _, raw := range []json.RawMessage{in.Price, in.UnitPrice} {
+	for _, raw := range []json.RawMessage{in.Price, in.UnitPrice, in.UnitPriceAlias} {
 		if absent(raw) {
 			continue
 		}
-		price, err := money.Parse(string(raw))
+		price, err := money.Parse(lenient.Text(raw))
 		if err != nil || price <= 0 {
 			problems[field+".price"] = "must be a number above 0 with at most 2 decimals"
 		}
@@ -142,29 +149,13 @@ func (in itemRequest) validate(field string, problems respond.Fields) draftItem 
 	return item
 }
 
-// menuItemID reads an id. A client with ids of its own may send numbers, which
-// stand for their digits.
-func menuItemID(raw json.RawMessage) (id string, ok bool) {
-	if absent(raw) {
-		return "", true
-	}
-	if json.Unmarshal(raw, &id) == nil {
-		return id, true
-	}
-	var number json.Number
-	if json.Unmarshal(raw, &number) == nil {
-		return number.String(), true
-	}
-	return "", false
-}
-
 func badText(s string) bool {
 	return utf8.RuneCountInString(s) > maxNameRunes || strings.ContainsFunc(s, unicode.IsControl)
 }
 
 // dropoff returns nil when the client gave no coordinates. An address sent as
-// text can't be placed on a map. In delivery_address it is ignored like an
-// unknown field. The other fields are for positions, so text there is a mistake,
+// text can't be placed on a map. In delivery_address and address it is ignored like
+// an unknown field. The other fields are for positions, so text there is a mistake,
 // which only eval mode forgives.
 func (in createRequest) dropoff(evalMode bool, problems respond.Fields) *geo.Point {
 	for _, field := range []struct {
@@ -176,6 +167,10 @@ func (in createRequest) dropoff(evalMode bool, problems respond.Fields) *geo.Poi
 		{"delivery_location", in.DeliveryLocation, false},
 		{"delivery_address", in.DeliveryAddress, true},
 		{"drop", in.Drop, false},
+		{"dropoff_location", in.DropoffLocation, false},
+		{"destination", in.Destination, false},
+		{"location", in.Location, false},
+		{"address", in.Address, true},
 	} {
 		if absent(field.raw) {
 			continue

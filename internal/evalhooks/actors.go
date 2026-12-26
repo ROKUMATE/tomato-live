@@ -17,6 +17,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/auth"
 	"github.com/ROKUMATE/tomato-live/internal/httpapi/respond"
 	"github.com/ROKUMATE/tomato-live/internal/platform/geo"
+	"github.com/ROKUMATE/tomato-live/internal/platform/lenient"
 	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
 )
@@ -48,11 +49,11 @@ func NewService(pool *pgxpool.Pool, tokens *auth.Tokens, locations *riders.Store
 }
 
 type actorsRequest struct {
-	Riders        int        `json:"riders"`
-	Restaurants   int        `json:"restaurants"`
-	Customers     int        `json:"customers"`
-	Near          *geo.Input `json:"near"`
-	RiderCapacity *int32     `json:"rider_capacity"`
+	Riders        lenient.Int  `json:"riders"`
+	Restaurants   lenient.Int  `json:"restaurants"`
+	Customers     lenient.Int  `json:"customers"`
+	Near          *geo.Input   `json:"near"`
+	RiderCapacity *lenient.Int `json:"rider_capacity"`
 }
 
 type actor struct {
@@ -73,9 +74,9 @@ type actorsResponse struct {
 
 func (in actorsRequest) validate() (near geo.Point, capacity int32, err error) {
 	problems := respond.Fields{}
-	for name, n := range map[string]int{"riders": in.Riders, "restaurants": in.Restaurants, "customers": in.Customers} {
+	for name, n := range map[string]lenient.Int{"riders": in.Riders, "restaurants": in.Restaurants, "customers": in.Customers} {
 		if n < 0 || n > maxActors {
-			problems[name] = fmt.Sprintf("must be between 0 and %d", maxActors)
+			problems[name] = fmt.Sprintf("must be a whole number between 0 and %d", maxActors)
 		}
 	}
 	if in.Near == nil {
@@ -84,11 +85,12 @@ func (in actorsRequest) validate() (near geo.Point, capacity int32, err error) {
 		problems["near.lat"] = fmt.Sprintf("must be between -%d and %d", maxLatitude, maxLatitude)
 	}
 	capacity = defaultCapacity
-	if in.RiderCapacity != nil {
-		capacity = *in.RiderCapacity
-	}
-	if capacity < 1 || capacity > maxCapacity {
-		problems["rider_capacity"] = fmt.Sprintf("must be between 1 and %d", maxCapacity)
+	if c := in.RiderCapacity; c != nil {
+		if *c < 1 || *c > maxCapacity {
+			problems["rider_capacity"] = fmt.Sprintf("must be a whole number between 1 and %d", maxCapacity)
+		} else {
+			capacity = int32(*c)
+		}
 	}
 	return near, capacity, problems.Err()
 }
