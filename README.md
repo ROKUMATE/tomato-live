@@ -22,28 +22,26 @@ For your tests: `EVAL_MODE` is on there, so `POST /api/eval/actors` creates acco
 ## How it works
 
 ```mermaid
-flowchart LR
-  C[Customer] & K[Restaurant] & R[Rider] & O[Ops] -->|REST| H
-  H -->|live stream, SSE| C
+flowchart TB
+  C[Pages and apps of customers, restaurants, riders, ops] <-->|REST, and a live stream for tracking| H
   P[Payment provider] -->|signed webhook| H
 
   subgraph app [One Go binary]
     H[HTTP API<br>JWT, roles, rate limits]
+    S[Support<br>tools and checker]
     T[Tracking hub<br>one feed per followed order]
     W[8 dispatch workers]
-    S[Support<br>tools and checker]
-    H --- T
     H --- S
+    H --- T
   end
 
-  H -->|orders, payments,<br>READY + job in one transaction| PG[(PostgreSQL 16<br>orders, offers, rider load,<br>dispatch_jobs, events)]
-  PG -->|lease a job, SKIP LOCKED| W
-  W -->|reserve a slot, make the offer| PG
-  H -->|pings, one Lua script| RE[(Redis 7<br>positions, limits, pub/sub)]
-  RE -->|nearest riders| W
-  RE -->|positions, order changed| T
-  PG -->|the order's state| T
   S -.->|only with a key| L[Claude Haiku]
+  H -->|orders, payments, READY + job| PG[(PostgreSQL 16<br>orders, offers, rider load,<br>job queue, events)]
+  W <-->|lease a job,<br>make the offer| PG
+  PG -->|the order| T
+  RE -->|positions, changes| T
+  RE -->|nearest riders| W
+  H -->|pings, limits| RE[(Redis 7<br>positions, counters, pub/sub)]
 ```
 
 An HTTP request never dispatches. It moves the order to READY and writes a job in the same transaction, and a worker does the rest. Postgres holds everything that must not be lost. Redis has no orders: only positions, which the next pings bring back, and counters. The whole design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
