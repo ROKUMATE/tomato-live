@@ -421,7 +421,7 @@ func TestSeededRider(t *testing.T) {
 }
 
 // Only a store that answers can say that a rider never sent a position.
-func TestLostRider(t *testing.T) {
+func TestUnseenRider(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t)
 	rider := f.rider()
@@ -433,23 +433,24 @@ func TestLostRider(t *testing.T) {
 	dead := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
 	defer func() { _ = dead.Close() }()
 	unreachable := NewHub(f.pool, riders.NewStore(dead, "", time.Now, time.Minute), time.Now)
-	lost := func(h *Hub) bool {
+	unseen := func(h *Hub) *time.Time {
 		t.Helper()
 		live, err := h.Live(ctx, order)
 		if err != nil || live.Rider == nil {
 			t.Fatalf("got %+v, %v", live, err)
 		}
-		return live.Rider.Lost
+		return live.Rider.UnseenSince
 	}
-	if !lost(f.hub) {
-		t.Error("a rider who never sent a position is not lost")
+	// Nothing can be said about the time before Redis started, and that was before now.
+	if since := unseen(f.hub); since == nil || since.After(time.Now().Add(time.Second)) || since.Year() < 2026 {
+		t.Errorf("a rider who never sent a position is unseen since %v", since)
 	}
-	if lost(unreachable) {
-		t.Error("without Redis nobody knows whether the rider is lost")
+	if since := unseen(unreachable); since != nil {
+		t.Errorf("without Redis nobody knows, but the rider is unseen since %v", since)
 	}
 	f.ping(rider, north(0))
-	if lost(f.hub) {
-		t.Error("a rider who sent a position is lost")
+	if since := unseen(f.hub); since != nil {
+		t.Errorf("a rider who sent a position is unseen since %v", since)
 	}
 }
 

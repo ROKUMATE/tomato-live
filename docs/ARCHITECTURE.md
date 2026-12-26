@@ -133,7 +133,7 @@ An assigned order stays READY with `rider_id` set. Don't invent an ASSIGNED stat
 {"restaurant_id": "…", "items": [{"name": "Masala Dosa", "quantity": 2, "price": 120}], "dropoff": {"lat": 12.97, "lng": 77.59}}
 ```
 
-Aliases: `restaurantId`; `menuItemId`, `item_id`, `id` (for `menu_item_id`); `qty`; `unit_price`, `unitPrice`; `delivery_location`, `delivery_address`, `drop`, `dropoff_location`, `destination`, `location`, `address`; and `latitude`, `longitude`, `lon` in every position. Missing dropoff uses the customer's stored address (`customers`), and with neither it is a 400. A `delivery_address` or `address` sent as text has no coordinates, so it is ignored like an unknown field. Text in any of the others is a mistake: a 400, except in EVAL_MODE, which ignores it. `menu_item_id` always uses the server's menu price. Client-supplied prices are honoured only in EVAL_MODE, and an item with no price there uses the restaurant's default menu price, which is that of the first dish on its menu. Outside EVAL_MODE, unknown items are a 400. Say this in the README, since trusting client prices in production would be a real bug.
+Aliases: `restaurantId`; `menuItemId`, `item_id`, `id` (for `menu_item_id`); `qty`; `unit_price`, `unitPrice`; `delivery_location`, `delivery_address`, `drop`, `dropoff_location`, `destination`, `location`, `address`; and `latitude`, `longitude`, `lon` in every position. Missing dropoff uses the customer's stored address (`customers`), and with neither it is a 400. A `delivery_address` or `address` sent as text has no coordinates, so it is ignored like an unknown field. Text in any of the others is a mistake: a 400, except in EVAL_MODE, which ignores it. An object without any coordinate, like `{"street": "12 MG Road"}`, counts as text. `menu_item_id` always uses the server's menu price. Client-supplied prices are honoured only in EVAL_MODE, and an item with no price there uses the restaurant's default menu price, which is that of the first dish on its menu. Outside EVAL_MODE, unknown items are a 400. Say this in the README, since trusting client prices in production would be a real bug.
 
 **Two ways to write the same thing.** The brief leaves these open, so on every route both work:
 
@@ -328,7 +328,7 @@ Test vector, secret `whsec_aiopen_r2_test`, `t=1700000000`, body `{"id":"evt_1"}
 | `RESTAURANT_SLOW` | From accepted to ready, less the prep time. Also a paid order that the restaurant has not accepted |
 | `NO_RIDER_AVAILABLE` | From ready until a rider took it, less the time in which an offer was open |
 | `RIDERS_NOT_RESPONDING` | The time in which offers were open that ran out or were declined |
-| `RIDER_OFFLINE` | Since the rider's last ping, once that is more than `OFFLINE_AFTER` ago. Since the assignment, if there never was one. Not when Redis is down, because then nobody knows |
+| `RIDER_OFFLINE` | Since the rider's last ping, once that is more than `OFFLINE_AFTER` ago. If Redis knows no ping, since the assignment or since Redis started, whichever is later: it forgets everything in a restart. Not while Redis is down |
 | `RIDER_SLOW` | From assigned to delivered (or to the ETA), less the handoff, the ride that was planned, and the time offline |
 
 Each comes with its evidence ("ready at 14:02, first offer at 14:09, no free rider nearby", in UTC). An order whose food is just ready can be running late although nothing has cost time yet, because its ETA counts the way of a rider who has yet to be found. That is `NO_RIDER_AVAILABLE` too.

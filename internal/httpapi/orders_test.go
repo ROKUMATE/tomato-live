@@ -334,18 +334,23 @@ func TestDropoffAsText(t *testing.T) {
 		a := newAPIWith(t, options{evalOff: evalOff})
 		restaurant := a.registerActor(t, strings.Replace(registerRestaurant, `"name"`, testMenu+`,"name"`, 1))
 		home := a.registerActor(t, strings.Replace(registerCustomer, `"name"`, `"location":{"lat":1.5,"lng":2.5},"name"`, 1))
-		for _, field := range []string{"dropoff", "delivery_location", "drop", "location", "delivery_address", "address"} {
-			t.Run(fmt.Sprintf("%s, eval mode %t", field, !evalOff), func(t *testing.T) {
-				rec := a.place(t, home.Token, uuid.NewString(),
-					fmt.Sprintf(`{"restaurant_id":%q,"items":[{"name":"Chai"}],%q:"12 MG Road"}`, restaurant.ID, field))
-				if evalOff && !strings.HasSuffix(field, "address") {
-					assertFields(t, assertError(t, rec, http.StatusBadRequest, "VALIDATION_FAILED"), field)
-					return
-				}
-				if got := decode[order](t, rec, http.StatusCreated); got.Dropoff.Lat != 1.5 || got.Dropoff.Lng != 2.5 {
-					t.Errorf("goes to %+v, want the stored address", got.Dropoff)
-				}
-			})
+		for _, field := range []string{"dropoff", "delivery_location", "drop", "dropoff_location", "destination", "location", "delivery_address", "address"} {
+			for text, problems := range map[string][]string{
+				`"12 MG Road"`:            {field},
+				`{"street":"12 MG Road"}`: {"dropoff.lat", "dropoff.lng"},
+			} {
+				t.Run(fmt.Sprintf("%s %s, eval mode %t", field, text, !evalOff), func(t *testing.T) {
+					rec := a.place(t, home.Token, uuid.NewString(),
+						fmt.Sprintf(`{"restaurant_id":%q,"items":[{"name":"Chai"}],%q:%s}`, restaurant.ID, field, text))
+					if evalOff && !strings.HasSuffix(field, "address") {
+						assertFields(t, assertError(t, rec, http.StatusBadRequest, "VALIDATION_FAILED"), problems...)
+						return
+					}
+					if got := decode[order](t, rec, http.StatusCreated); got.Dropoff.Lat != 1.5 || got.Dropoff.Lng != 2.5 {
+						t.Errorf("goes to %+v, want the stored address", got.Dropoff)
+					}
+				})
+			}
 		}
 	}
 }

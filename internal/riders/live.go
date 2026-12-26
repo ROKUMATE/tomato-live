@@ -103,6 +103,27 @@ func (s *Store) positions(ctx context.Context, ids []uuid.UUID, out map[uuid.UUI
 	return nil
 }
 
+// UpSince returns when Redis started. It keeps nothing over a restart, so from before
+// that it can't tell whether a rider was silent.
+func (s *Store) UpSince(ctx context.Context) (time.Time, error) {
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
+	defer cancel()
+	info := s.rdb.InfoMap(ctx, "server")
+	if err := info.Err(); err != nil {
+		return time.Time{}, fmt.Errorf("ask Redis when it started: %w", err)
+	}
+	now, err := strconv.ParseInt(info.Item("Server", "server_time_usec"), 10, 64)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("the time of Redis: %w", err)
+	}
+	up, err := strconv.ParseInt(info.Item("Server", "uptime_in_seconds"), 10, 64)
+	if err != nil {
+		return time.Time{}, fmt.Errorf("the uptime of Redis: %w", err)
+	}
+	// The uptime is in whole seconds, so with the same precision the result is always the same.
+	return time.Unix(now/1_000_000-up, 0).UTC(), nil
+}
+
 // DecodePosition reads a message from a LocationChannel.
 func DecodePosition(message string) (*Position, error) {
 	var m struct{ Lat, Lng, TS, V float64 }

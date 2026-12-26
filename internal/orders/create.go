@@ -156,7 +156,7 @@ func badText(s string) bool {
 // dropoff returns nil when the client gave no coordinates. An address sent as
 // text can't be placed on a map. In delivery_address and address it is ignored like
 // an unknown field. The other fields are for positions, so text there is a mistake,
-// which only eval mode forgives.
+// which only eval mode forgives. An object without any coordinate counts as text.
 func (in createRequest) dropoff(evalMode bool, problems respond.Fields) *geo.Point {
 	for _, field := range []struct {
 		name   string
@@ -187,7 +187,7 @@ func (in createRequest) dropoff(evalMode bool, problems respond.Fields) *geo.Poi
 			problems["dropoff"] = "must be an object with lat and lng"
 			return nil
 		}
-		if field.postal && input.Empty() {
+		if (field.postal || evalMode) && input.Empty() {
 			continue // text again, only split into fields
 		}
 		point := input.Point("dropoff", problems)

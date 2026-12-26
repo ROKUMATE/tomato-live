@@ -57,7 +57,16 @@ func (h *Hub) LiveMany(ctx context.Context, list []dbgen.Order) (map[uuid.UUID]o
 		return nil, err
 	}
 	slices.SortFunc(couriers, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
-	at, answered := h.positions(ctx, slices.Compact(couriers)...)
+	couriers = slices.Compact(couriers)
+	at, answered := h.positions(ctx, couriers...)
+	var upSince *time.Time
+	if answered && len(at) < len(couriers) {
+		if t, err := h.store.UpSince(ctx); err != nil {
+			slog.WarnContext(ctx, "could not tell how long riders have been silent", "error", err)
+		} else {
+			upSince = &t
+		}
+	}
 
 	now := h.now()
 	out := make(map[uuid.UUID]orders.Live, len(list))
@@ -68,8 +77,8 @@ func (h *Hub) LiveMany(ctx context.Context, list []dbgen.Order) (map[uuid.UUID]o
 			position, known.route = at[*o.RiderID], routes[*o.RiderID]
 		}
 		live := view(o, known, position, now)
-		if answered && onTheWay(o) {
-			live.Rider.Lost = position == nil
+		if onTheWay(o) && position == nil {
+			live.Rider.UnseenSince = upSince
 		}
 		out[o.ID] = live
 	}

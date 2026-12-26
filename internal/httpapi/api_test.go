@@ -29,6 +29,7 @@ import (
 	"github.com/ROKUMATE/tomato-live/internal/orders"
 	"github.com/ROKUMATE/tomato-live/internal/payments"
 	"github.com/ROKUMATE/tomato-live/internal/platform/clock"
+	"github.com/ROKUMATE/tomato-live/internal/platform/pg/dbgen"
 	"github.com/ROKUMATE/tomato-live/internal/platform/redis"
 	"github.com/ROKUMATE/tomato-live/internal/ratelimit"
 	"github.com/ROKUMATE/tomato-live/internal/riders"
@@ -66,6 +67,7 @@ type options struct {
 	manualAccept bool                       // a payment does not accept the order
 	offerTTL     time.Duration              // 30s when 0
 	redisVia     func(server string) string // returns the address to use instead
+	redisUpFor   time.Duration              // what support believes, if not 0
 	support      support.Config             // templates only when empty
 	limits       *ratelimit.Config          // no limits when nil
 	surgeOff     bool
@@ -117,6 +119,17 @@ func newAPIWith(t *testing.T, o options) *api {
 	t.Cleanup(a.server.Close)
 
 	o.support.KeyPrefix, o.support.OfflineAfter, o.support.Live = testkit.RedisPrefix(), time.Minute, hub.LiveMany
+	if o.redisUpFor > 0 {
+		o.support.Live = func(ctx context.Context, list []dbgen.Order) (map[uuid.UUID]orders.Live, error) {
+			all, err := hub.LiveMany(ctx, list)
+			for _, live := range all {
+				if live.Rider != nil && live.Rider.UnseenSince != nil {
+					live.Rider.UnseenSince = new(time.Now().Add(-o.redisUpFor))
+				}
+			}
+			return all, err
+		}
+	}
 	deps := httpapi.Deps{
 		Version: "abc123",
 		Surge:   meter,

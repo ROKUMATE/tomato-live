@@ -225,9 +225,10 @@ func (c Case) ride(assigned, arrival, now time.Time, add func(Reason, time.Durat
 	case r.UpdatedAt != nil && now.Sub(*r.UpdatedAt) > c.OfflineAfter:
 		silent = max(0, now.Sub(later(*r.UpdatedAt, assigned)))
 		add(RiderOffline, silent, fmt.Sprintf("assigned at %s, last seen at %s", clockTime(assigned), clockTime(*r.UpdatedAt)))
-	case r.Lost && now.Sub(assigned) > c.OfflineAfter:
-		silent = now.Sub(assigned)
-		add(RiderOffline, silent, fmt.Sprintf("assigned at %s, no position from the rider", clockTime(assigned)))
+	case r.UnseenSince != nil && now.Sub(later(*r.UnseenSince, assigned)) > c.OfflineAfter:
+		since := later(*r.UnseenSince, assigned)
+		silent = now.Sub(since)
+		add(RiderOffline, silent, fmt.Sprintf("assigned at %s, no position from the rider since %s", clockTime(assigned), clockTime(since)))
 	}
 
 	pickup, drop := geo.Point{Lat: o.PickupLat, Lng: o.PickupLng}, geo.Point{Lat: o.DropLat, Lng: o.DropLng}
