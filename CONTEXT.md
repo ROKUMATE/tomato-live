@@ -4,7 +4,7 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons), 7 (deployment) and 8 (rate limits, batching, surge) are merged. Step 9 part one is merged into `main`: the design of the frontend (`web/DESIGN.md`), the API for it, the foundation, tracking and home. Part two is on branch `step-9c-screens`, not merged: the rider, restaurant, ops and demo pages, `?recent=true` for leftovers, and support that answers wholly in Hindi. Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
+Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons), 7 (deployment) and 8 (rate limits, batching, surge) are merged. Step 9 (all pages, their design in `web/DESIGN.md`, and the API for them) is merged too. Step 10, a review without new features, is on branch `step-10-review`, not merged. Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
 
 Working:
 - Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
@@ -139,7 +139,8 @@ Everything else about the deployment was tried on a laptop. Still open until the
 
 ## Known gaps
 
-- **READY orders are never dropped.** Leftovers of old test runs are tried again and again for ever. New orders don't notice, but every waiting order has to share the workers with them. Measured with 8 workers, Docker on a laptop, and all leftovers at the same place: a waiting order got a rider who had become free within about 1.5s with 1,000 leftovers, and 7s with 2,500.
+- **READY orders are never dropped.** Leftovers of old test runs are tried again and again for ever, after 10 minutes only every 10 seconds (section 7). New orders don't notice them, but every waiting order shares the workers with them. Measured on GitHub's machines with 8 workers and 2,500 leftovers at the same place: a waiting order gets a rider who becomes free after 1.0 to 1.8s (median), and 7.6 to 8.2s before this change. Leftovers under 10 minutes still cost as much as before. `make measure`, and CI runs it.
+- **An order that has waited for over 10 minutes can miss a rider** who is free only between two of its tries, and a younger waiting order gets them.
 - **A leftover rider can still cost an order 30s.** When all riders of its own batch are full, an order in its first minute as READY may be offered to a rider of an earlier run who was seen within the last minute. Nobody answers. It follows from the 60s rule, and ends a minute after the earlier run. The other way round, a leftover order can take a rider of the new run during its own first minute.
 - **Batches can't help when riders and restaurants come from separate calls.** Such an order has no riders of its own, so everybody nearby will do, leftovers included.
 - **In a lasting shortage new orders win.** They are tried at once and go first, so an old order can wait until the stream of new ones thins out.
@@ -164,7 +165,7 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **The demo runs in the visitor's tab.** Closed too early, its order stays where it was and becomes a leftover. It also needs `MOCK_PAYMENTS`.
 - **The rider, board and ops pages poll** (every 1s, every 5s, and every 2 to 10s); only tracking and the demo's customer have a stream.
 - **Not tried:** a real phone, a screen reader, and the maps in Firefox. In `heavy.yml` WebKit passes everything, and Firefox 93 of 102: GitHub's machine gives it no WebGL ("AllowWebgl2:false"), so the 8 tests that need a map fail and the pages show their list instead. The ninth (`rider no-position`) waits for the browser to refuse a position, and headless Firefox leaves the question open. Playwright's Firefox doesn't start on macOS 27.3.
-- **The CI job `production` sometimes finds port 443 taken** on GitHub's machine (twice so far). Running that job again helps.
+- **On some of GitHub's machines their own `outbound-proxy` holds 127.0.0.2:443** (3 of 12 looked at; actions/runner-images#15496). `scripts/ci-ports.sh` then publishes Caddy on 127.0.0.1 only. Anybody else on ports 80 or 443 fails the job `production`, with their name.
 - **A tracking page that is opened late has no trail**, on purpose.
 - **Two traces of registered people reach a viewer**, neither with a name: `batched_with` can hold the id of an order the viewer can't see, and a test rider's `load` counts every order they carry.
 - Menus can't be changed after registration.
