@@ -267,6 +267,61 @@ func TestInventedStatusIsReplaced(t *testing.T) {
 	}
 }
 
+// The model may try once more when the check refuses its text. It learns which rule it
+// broke, and the second text is checked like the first.
+func TestModelTriesOnceMore(t *testing.T) {
+	t.Parallel()
+	const lie, good = "It has been delivered.", "Your order is {{status}}."
+	for name, tt := range map[string]struct {
+		texts    []string
+		source   string
+		requests int
+	}{
+		"good at once":       {[]string{good}, "llm", 2},
+		"good the next time": {[]string{lie, good}, "llm", 3},
+		"never good":         {[]string{lie, lie, good}, "template", 3},
+		"nothing at first":   {[]string{"", good}, "template", 2},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			model := newFakeModel(t, func(n int, _ modelRequest) any {
+				if n == 0 {
+					return toolUse{"get_order", `{}`}
+				}
+				return tt.texts[n-1]
+			})
+			a, customer, order := supported(t, model.config(), "READY")
+			got := a.ask(t, customer.Token, whereIs, order)
+			a.wantAnswer(t, got, tt.source, order, "Your order is ready, and a rider is coming to collect it")
+			if strings.Contains(got.Answer, "delivered") || !slices.Equal(got.ToolCalls, []string{"get_order"}) {
+				t.Errorf("got %+v", got)
+			}
+			requests := model.seen()
+			if len(requests) != tt.requests {
+				t.Fatalf("got %d requests, want %d", len(requests), tt.requests)
+			}
+			if tt.requests == 3 {
+				messages := requests[2].Messages
+				last := messages[len(messages)-1]
+				if last.Role != "user" || !strings.Contains(last.Content[0].Text, "does not use the placeholder that answers the question") {
+					t.Errorf("the model was told %+v", last)
+				}
+			}
+		})
+	}
+	t.Run("only within the daily limit", func(t *testing.T) {
+		t.Parallel()
+		model := newFakeModel(t, func(int, modelRequest) any { return lie })
+		cfg := model.config()
+		cfg.DailyLimit = 1
+		a, customer, order := supported(t, cfg, "READY")
+		a.wantAnswer(t, a.ask(t, customer.Token, whereIs, order), "template", order, "Your order is ready")
+		if n := len(model.seen()); n != 1 {
+			t.Errorf("the model got %d requests, want 1", n)
+		}
+	})
+}
+
 // The order moves on while the model thinks. The answer has the new status, and a
 // text that was true before is thrown away.
 func TestStatusChangesWhileTheModelThinks(t *testing.T) {
