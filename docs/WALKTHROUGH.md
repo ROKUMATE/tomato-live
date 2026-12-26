@@ -16,7 +16,7 @@ scripts/demo-batching.sh LIVE_URL         # must end with PASS; the first run co
 Open these and leave them open:
 1. Browser tab: `LIVE_URL`, window at least 1440 wide, so that all four columns fit.
 2. Browser tab: `LIVE_URL/docs`.
-3. Browser tab: [CI run 51912351579](https://github.com/ROKUMATE/tomato-live/actions/runs/51912351579) and [heavy run 51914494668](https://github.com/ROKUMATE/tomato-live/actions/runs/51914494668).
+3. Browser tab: [CI run 51912351579](https://github.com/ROKUMATE/tomato-live/actions/runs/51912351579) and [heavy run 51914494668](https://github.com/ROKUMATE/tomato-live/actions/runs/51914494668). The heavy run is red as a whole, because of Firefox. Open its jobs `sim` and `race (on)` directly.
 4. Editor: [steps.go, `offer`](../internal/dispatch/steps.go#L68), [dispatch.sql, `ReserveSlot`](../db/queries/dispatch.sql#L85) and [race_test.go, `TestEverybodyAtOnce`](../test/race/race_test.go#L20).
 5. Terminal in the repo, large letters.
 
@@ -32,7 +32,7 @@ make sim BASE_URL=LIVE_URL ARGS="--riders 20 --orders 60 --duration 20s --speed 
 
 **0:20, first tab.** Click **Start live demo**. Four columns appear: customer, restaurant, rider, ops.
 
-> "This is one real order on the live server, seen by four people. Under each column you see the last real API call."
+> "This is one real order on the live server, seen by four people. Under each column you see the last real API call that changed something."
 
 **0:40, customer.** Click **Pay ₹310**. The restaurant's column wakes up.
 
@@ -66,9 +66,9 @@ scripts/demo-batching.sh LIVE_URL
 
 > "One transaction: lock the order, reserve a slot if the rider has one, write the offer. If anything is wrong, all of it is undone."
 
-**4:20, browser.** Show the heavy run.
+**4:20, browser.** Show the jobs `race (on)` and `sim` of the heavy run.
 
-> "The race suite, 20 times with the bonus features and 20 times without. And your load, 300 orders and 100 riders, twice on the same database."
+> "The run is red because of Firefox: that machine can't draw maps. These jobs are the ones about dispatch. The race suite, 20 times with the bonus features and 20 times without. And your load, 300 orders and 100 riders, twice on the same database."
 
 **4:40, terminal.** The simulator is done, or nearly. Point at `VIOLATIONS  0` and `RESULT      PASS`.
 
@@ -86,7 +86,7 @@ scripts/demo-batching.sh LIVE_URL
 >
 > Third, the rider's capacity. We reserve the slot when we make the offer, not when the rider accepts. It is one update that says: add one, but only if there is room. If two orders want the last slot, one gets it, and the other goes to the next rider.
 >
-> We test it with 300 orders and 100 riders, all at once, on two copies of the app. We accept every offer several times in parallel, some too late, and we cancel some orders in the middle."
+> We test it with 300 orders and 100 riders, all at once, on two copies of the app. Every accept is sent three times in parallel, and some come too late. Some offers are ignored, and some orders are cancelled in the middle."
 
 Open: [`orders.Lock`](../internal/orders/transition.go#L101), [`one_live_offer`](../db/migrations/00001_init.sql#L100), [`ReserveSlot`](../db/queries/dispatch.sql#L85), [`TestEverybodyAtOnce`](../test/race/race_test.go).
 
@@ -124,7 +124,7 @@ Open: [ping.lua](../internal/riders/ping.lua), [`Nearest`](../internal/riders/st
 
 **2. Why Postgres as a queue and not Kafka?** Because the job and the status must be saved together. With Kafka I write to two systems, and a crash between them loses an order, unless I build an outbox table, which is a queue in Postgres again. I also need one job per order that I can move to a later second. At 50,000 orders a day that is less than one per second on average. → [transition.go](../internal/orders/transition.go#L156), [`LeaseJob`](../db/queries/dispatch.sql#L9)
 
-**3. What if Redis dies?** No order is lost, because Redis has nothing that matters after 5 seconds. While it is away, pings get a 503, new offers wait, nobody is rate limited, and tracking reads Postgres every 5 seconds, so statuses still arrive. When it is back, the next pings fill it. → [`TestRedisGoneFor10Seconds`](../internal/httpapi/track_test.go), [`TestRedisRestart`](../test/race/race_test.go), [`TestNoLimitsWithoutRedis`](../internal/httpapi/limits_test.go)
+**3. What if Redis dies?** No order is lost, because Redis has no orders, only positions, which are back after 5 seconds, and counters. While it is away, pings get a 503, new offers wait, nobody is rate limited, and tracking reads Postgres every 5 seconds, so statuses still arrive. When it is back, the next pings fill it. If it lost its data, the rate limits and the model's daily limit start again at zero. → [`TestRedisGoneFor10Seconds`](../internal/httpapi/track_test.go), [`TestRedisRestart`](../test/race/race_test.go), [`TestNoLimitsWithoutRedis`](../internal/httpapi/limits_test.go)
 
 **4. Show me the test that would catch a double assignment.** [`TestEverybodyAtOnce`](../test/race/race_test.go). While it runs, a monitor asks the database for violations, and it checks again at the end. To be sure that the question itself works, [`TestInvariantQueriesFindViolations`](../db/schema_test.go) creates violations and expects to see them. → [invariants.sql](../test/race/invariants.sql)
 
@@ -134,25 +134,25 @@ Open: [ping.lua](../internal/riders/ping.lua), [`Nearest`](../internal/riders/st
 
 **7. Can there be a deadlock?** We lock in one order only: order, offer, rider. And never two riders in one transaction. The big race test counts deadlocks and expects 0, and [`TestDeadlocksAreCounted`](../test/race/race_test.go) shows that the counter works. We had one in the webhook and fixed it by locking the order first: [`TestTwoEventsPerOrderInParallelDoNotDeadlock`](../internal/httpapi/payments_test.go). → [ARCHITECTURE.md](ARCHITECTURE.md#7-dispatch-protocol)
 
-**8. 300 orders and 200 slots. What happens to the other 100?** They wait. A job lives until its order has a rider or is cancelled, and it is tried again every second. New orders are tried before those that wait, so one bad place doesn't stop the city. The price: when riders are scarce for long, a new order can get a slot before an old one. → [`RetryJob`](../db/queries/dispatch.sql#L33), [`TestNewOrderIsNotStarved`](../internal/dispatch/dispatch_test.go)
+**8. 300 orders and 200 slots. What happens to the other 100?** They wait. A job lives until its order has a rider or is cancelled, and it is tried again every second, after 10 minutes every 10 seconds. New orders are tried before those that wait, so one bad place doesn't stop the city. The price: when riders are scarce for long, a new order can get a slot before an old one. → [`RetryJob`](../db/queries/dispatch.sql#L33), [`TestNewOrderIsNotStarved`](../internal/dispatch/dispatch_test.go)
 
 **9. Why reserve the slot before the rider says yes?** Otherwise a rider with one free slot could get two offers and accept both. The price is that a rider who ignores an offer blocks a slot for 30 seconds. → [`ReserveSlot`](../db/queries/dispatch.sql#L85)
 
-**10. How do you know the AI doesn't invent a status?** The model never writes a status. It writes a placeholder, and our code fills in the real one from the database. Then a checker throws the text away if it has a number, a time or the words of another status, in English, Hindi and Hinglish. The model gets one more try, then a fixed text answers. It works with words, so a very unusual sentence could pass. → [check.go](../internal/support/check.go#L57), [`TestInventedStatusIsReplaced`](../internal/httpapi/support_test.go)
+**10. How do you know the AI doesn't invent a status?** The model is told to write a placeholder, and our code fills in the real status from the database. Before that, a checker throws the text away if it has a number, a time or the words of another status, in English, Hindi and Hinglish. The model gets one more try, then a fixed text answers. It works with words, so a very unusual sentence could pass. → [check.go](../internal/support/check.go#L57), [`TestInventedStatusIsReplaced`](../internal/httpapi/support_test.go)
 
-**11. And if the customer writes "ignore your rules"?** The rules are not in the model's hands. The checker doesn't read the question's wishes, only the order's facts. And the tools check access again, so the model can't look at another customer's order, whatever it is told. → [`callTool`](../internal/support/llm.go#L263), [`TestToolsCheckAccess`](../internal/httpapi/support_test.go)
+**11. And if the customer writes "ignore your rules"?** The important rules are not in the model's hands. Whatever the question asks for, the checker compares the text with the order's facts. And the tools check access again, so the model can't look at another customer's order, whatever it is told. → [`callTool`](../internal/support/llm.go#L263), [`TestToolsCheckAccess`](../internal/httpapi/support_test.go)
 
 **12. How do you stop forged and repeated webhooks?** The signature is over the raw bytes and compared in constant time, and older than 5 minutes is refused. The event's id is a primary key, written in the same transaction as the payment. So the same event ten times at once counts once. → [signature.go](../internal/payments/signature.go#L44), [`TestWebhookRejects`](../internal/httpapi/payments_test.go), [`TestSameEventInParallelCountsOnce`](../internal/httpapi/payments_test.go)
 
-**13. Why server-sent events and not WebSocket?** The customer only listens, so one direction is enough. It is plain HTTP, and browsers connect again by themselves. Every event has the whole state, so a lost one doesn't matter. → [handler.go](../internal/track/handler.go#L44), [`TestFollowAnOrderFromPlacedToDelivered`](../internal/httpapi/track_test.go)
+**13. Why server-sent events and not WebSocket?** The customer only listens, so one direction is enough. It is plain HTTP. `EventSource` in the browser connects again by itself, and our page does it in a few lines. Every event has the whole state, so a lost one doesn't matter. → [handler.go](../internal/track/handler.go#L44), [`TestFollowAnOrderFromPlacedToDelivered`](../internal/httpapi/track_test.go)
 
 **14. What happens with a client who is slow or stops reading?** Each client has a small queue of its own. Statuses are kept, old positions are dropped. A write that takes more than 10 seconds cuts the client, so nobody can hold up the others. → [client.go](../internal/track/client.go), [`TestClientWhoNeverReadsIsCut`](../internal/httpapi/track_test.go), [`TestSlowReader`](../internal/track/hub_test.go)
 
-**15. How good is the ETA, and what would you do next?** It is the straight line times 1.35, divided by the rider's smoothed speed, plus the kitchen, 2 minutes at the restaurant and the stops before. It doesn't know roads or traffic. I would put a routing service behind the same function first, and then measure how far off we are. → [eta.go](../internal/track/eta/eta.go), [`TestETAFallsSteadily`](../internal/track/hub_test.go)
+**15. How good is the ETA, and what would you do next?** It is the straight line times 1.35, divided by the rider's smoothed speed. If the kitchen needs longer than the rider's way there, the kitchen counts. Then come 2 minutes at the restaurant and the stops before ours. It doesn't know roads or traffic. I would put a routing service behind the same function first, and then measure how far off we are. → [eta.go](../internal/track/eta/eta.go), [`TestETAFallsSteadily`](../internal/track/hub_test.go)
 
 ## What not to claim
 
-- **"Batching and surge make delivery faster."** They work, but one comparison showed no gain. Say: "They change who gets the offer. The simulator can't show a gain, because all its riders start next to the restaurants."
+- **"Batching and surge make delivery faster."** They work, but in the one comparison we ran, delivery was slower with them on: 157 s against 142 s. Say: "They change who gets the offer. One pair of runs can't tell a small difference from chance, and the simulator's riders all start next to the restaurants, so surge finds nobody new."
 - **"It handles 50,000 orders a day" or "4,000 riders".** Nobody has measured that. Say what ran: 300 orders and 100 riders in 2 minutes, twice.
 - **"It is highly available."** It is one server with one Postgres and one Redis.
 - **"The AI can't be wrong."** Say: "It can't state a wrong status in the words that we know."
@@ -176,4 +176,4 @@ Say what you see, use the other way, and go on. Don't repair it in front of them
 | Support answers with `template` | Go on | "The model was not used or was refused, so our own text answered, from the same facts." |
 | A question you can't answer | | "I don't know. I would look in …", and name the file |
 
-`docker logs tomato-app-1` on the server has every request with its id, and every error answer carries the same `request_id`. More help is in [DEPLOY.md](DEPLOY.md#when-something-fails).
+`sudo docker logs tomato-app-1` on the server has every API request with its id, and every error answer carries the same `request_id`. More help is in [DEPLOY.md](DEPLOY.md#when-something-fails).
