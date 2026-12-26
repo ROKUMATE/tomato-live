@@ -57,7 +57,16 @@ func (h *Hub) LiveMany(ctx context.Context, list []dbgen.Order) (map[uuid.UUID]o
 		return nil, err
 	}
 	slices.SortFunc(couriers, func(a, b uuid.UUID) int { return bytes.Compare(a[:], b[:]) })
-	at := h.positions(ctx, slices.Compact(couriers)...)
+	couriers = slices.Compact(couriers)
+	at, answered := h.positions(ctx, couriers...)
+	var upSince *time.Time
+	if answered && len(at) < len(couriers) {
+		if t, err := h.store.UpSince(ctx); err != nil {
+			slog.WarnContext(ctx, "could not tell how long riders have been silent", "error", err)
+		} else {
+			upSince = &t
+		}
+	}
 
 	now := h.now()
 	out := make(map[uuid.UUID]orders.Live, len(list))
@@ -67,7 +76,11 @@ func (h *Hub) LiveMany(ctx context.Context, list []dbgen.Order) (map[uuid.UUID]o
 		if onTheWay(o) {
 			position, known.route = at[*o.RiderID], routes[*o.RiderID]
 		}
-		out[o.ID] = view(o, known, position, now)
+		live := view(o, known, position, now)
+		if onTheWay(o) && position == nil {
+			live.Rider.UnseenSince = upSince
+		}
+		out[o.ID] = live
 	}
 	return out, nil
 }
@@ -88,7 +101,7 @@ func (h *Hub) StopsBefore(ctx context.Context, list []dbgen.Order) (map[uuid.UUI
 	if err != nil {
 		return nil, err
 	}
-	at := h.positions(ctx, couriers...)
+	at, _ := h.positions(ctx, couriers...)
 	out := make(map[uuid.UUID]int, len(moving))
 	for _, o := range moving {
 		ahead, _ := plan(routes[*o.RiderID], o, at[*o.RiderID])
@@ -126,16 +139,17 @@ func (h *Hub) prep(ctx context.Context, list ...dbgen.Order) (map[uuid.UUID]time
 	return out, nil
 }
 
-// positions leaves out the riders whose position is not known, for whatever reason.
-func (h *Hub) positions(ctx context.Context, couriers ...uuid.UUID) map[uuid.UUID]*riders.Position {
+// positions leaves out the riders whose position is not known. When the store didn't
+// answer, nobody can say why, and answered is false.
+func (h *Hub) positions(ctx context.Context, couriers ...uuid.UUID) (at map[uuid.UUID]*riders.Position, answered bool) {
 	if len(couriers) == 0 {
-		return nil
+		return nil, true
 	}
 	at, err := h.store.Positions(ctx, couriers...)
 	if err != nil {
 		slog.WarnContext(ctx, "could not load where riders are", "riders", len(couriers), "error", err)
 	}
-	return at
+	return at, err == nil
 }
 
 // view puts together what a follower sees. at is nil when nobody knows where the

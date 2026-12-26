@@ -109,6 +109,21 @@ func (f *fixture) ready(t *testing.T, since time.Duration) uuid.UUID {
 	return id
 }
 
+// waiting creates n orders like the given one, which have found nobody for some time.
+func (f *fixture) waiting(t *testing.T, like uuid.UUID, pickup geo.Point, since time.Duration, n int) {
+	t.Helper()
+	f.exec(t, `
+		WITH placed AS (
+			INSERT INTO orders (customer_id, restaurant_id, status, payment_status, items, total, pickup_lat, pickup_lng,
+			                    drop_lat, drop_lng, idempotency_key, request_hash, ready_at)
+			SELECT customer_id, restaurant_id, 'READY', 'PAID', '[]', 100, $2, $3, 12.98, 77.6, 'waiting ' || i, '',
+			       clock_timestamp() - make_interval(secs => $4)
+			FROM orders, generate_series(1, $5) i WHERE id = $1
+			RETURNING id, ready_at)
+		INSERT INTO dispatch_jobs (order_id, ready_at, waiting) SELECT id, ready_at, true FROM placed`,
+		like, pickup.Lat, pickup.Lng, since.Seconds(), n)
+}
+
 // batch puts riders, and the restaurants of orders, into one new eval batch, as if
 // one call to /api/eval/actors had created them.
 func (f *fixture) batch(t *testing.T, ridersAndOrders ...uuid.UUID) {
@@ -458,7 +473,7 @@ func TestNoRiderEventOncePerWaitingSpell(t *testing.T) {
 func TestLongestWaitingOrderGoesFirst(t *testing.T) {
 	t.Parallel()
 	f := newFixture(t, Config{})
-	newer, older := f.ready(t, time.Second), f.ready(t, 10*time.Minute)
+	newer, older := f.ready(t, time.Second), f.ready(t, 9*time.Minute)
 	// Not at the same moment, but within one second of the database clock.
 	f.exec(t, `SELECT pg_sleep_until(date_trunc('second', clock_timestamp()) + interval '1.1 seconds')`)
 	for _, id := range []uuid.UUID{newer, older} {
@@ -542,7 +557,7 @@ func TestWhoCountsAsWaiting(t *testing.T) {
 	assertWaiting("a decline", false)
 }
 
-// Every waiting order is tried again every second. 2,500 of them are more than 8
+// Every order that waits for less than 10 minutes is tried again every second. 2,500 of them are more than 8
 // workers can do in that time, so without an order of their own the new ones
 // would never be reached.
 func TestNewOrderIsNotStarved(t *testing.T) {
@@ -550,16 +565,7 @@ func TestNewOrderIsNotStarved(t *testing.T) {
 	const waiting = 2500
 	f := newFixture(t, Config{Workers: 8})
 	elsewhere := north(200_000) // nobody is there
-	f.exec(t, `
-		WITH placed AS (
-			INSERT INTO orders (customer_id, restaurant_id, status, payment_status, items, total, pickup_lat, pickup_lng,
-			                    drop_lat, drop_lng, idempotency_key, request_hash, ready_at)
-			SELECT customer_id, restaurant_id, 'READY', 'PAID', '[]', 100, $2, $3, 12.98, 77.6, 'waiting ' || i, '',
-			       clock_timestamp() - interval '10 minutes'
-			FROM orders, generate_series(1, $4) i WHERE id = $1
-			RETURNING id, ready_at)
-		INSERT INTO dispatch_jobs (order_id, ready_at, waiting) SELECT id, ready_at, true FROM placed`,
-		f.ready(t, time.Hour), elsewhere.Lat, elsewhere.Lng, waiting)
+	f.waiting(t, f.ready(t, time.Hour), elsewhere, 9*time.Minute, waiting)
 
 	ctx, stop := context.WithCancel(t.Context())
 	stopped := make(chan struct{})

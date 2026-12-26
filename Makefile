@@ -6,6 +6,7 @@ BASE_URL ?= http://localhost:8080
 RACE_COUNT ?= 20
 # FLAGS=off runs the race tests without the bonus features.
 FLAGS    ?= on
+LEFTOVERS ?= 2500
 RACE_ENV := $(if $(filter off,$(FLAGS)),RATE_LIMIT=false BATCHING=false SURGE=false,)
 BIN      := $(CURDIR)/bin
 COMPOSE  := docker compose
@@ -18,7 +19,7 @@ SQLC_VERSION          := v1.31.1
 GOLANGCI_LINT := $(BIN)/golangci-lint-$(GOLANGCI_LINT_VERSION)
 SQLC          := $(BIN)/sqlc-$(SQLC_VERSION)
 
-.PHONY: help dev down logs prod prod-down test race lint shellcheck contract sim build generate generate-check \
+.PHONY: help dev down logs prod prod-down test measure race lint shellcheck contract sim build generate generate-check \
 	web web-dev web-test web-e2e web-generate web-generate-check
 
 help: ## List the commands
@@ -55,6 +56,9 @@ prod-down: ## Stop the local production stack and delete its data
 test: ## All Go tests with -race, on real Postgres and Redis
 	go test -race -count=1 $$(go list ./... | grep -v /test/race)
 	go test -race -count=1 ./test/race/...
+
+measure: ## How long a waiting order needs among LEFTOVERS=2500 old ones. About 2 minutes, for CI
+	MEASURE=$(LEFTOVERS) go test -count=1 -v -run TestWaitingOrderAmongLeftovers ./internal/dispatch
 
 # The Make of macOS (3.81) ignores .SHELLFLAGS. Without pipefail the exit code is
 # grep's, which is 0 even when a test fails.

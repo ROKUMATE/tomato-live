@@ -73,6 +73,9 @@ type RiderPosition struct {
 	Lng       *float64   `json:"lng"`
 	UpdatedAt *time.Time `json:"updated_at"`
 	Stale     bool       `json:"stale"` // not a fresh position from the rider's phone
+	// UnseenSince is set when the location store answered and knows no position. It
+	// would know one from any later time, as it forgets everything when it restarts.
+	UnseenSince *time.Time `json:"-"`
 }
 
 // MayView reports whether p may see an order: its customer, its restaurant, its

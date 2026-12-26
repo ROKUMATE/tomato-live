@@ -145,6 +145,28 @@ func evalActors(t *testing.T) {
 	}
 }
 
+// The brief doesn't say how numbers and paths are written, so a client may send
+// either. The whole way to ACCEPTED, with everything in the less usual form.
+func twoWays(t *testing.T) {
+	c := parse[city](t, call(t, "POST", "/api/eval/actors/", "",
+		`{"riders":"1","restaurants":"1","customers":"1","near":{"lat":"12.9716","lng":"77.5946"},"rider_capacity":"2"}`), http.StatusCreated)
+	if len(c.Riders) != 1 || len(c.Restaurants) != 1 || len(c.Customers) != 1 {
+		t.Fatalf("got %d riders, %d restaurants, %d customers", len(c.Riders), len(c.Restaurants), len(c.Customers))
+	}
+	call(t, "POST", "/api/riders/"+c.Riders[0].ID+"/location/", c.Riders[0].Token, `{"lat":"12.9716","lon":"77.5946"}`).wantStatus(t, http.StatusOK)
+	o := parse[order](t, call(t, "POST", "/api/orders/", c.Customers[0].Token, map[string]any{
+		"restaurantId": c.Restaurants[0].ID,
+		"items":        []map[string]any{{"name": "Masala Dosa", "qty": "2", "unitPrice": "120.50"}},
+		"destination":  map[string]string{"lat": "12.98", "lng": "77.6"},
+	}, "Idempotency-Key", unique("key")), http.StatusCreated)
+	if o.Total.String() != "241" {
+		t.Errorf("the total is %s, want 241", o.Total)
+	}
+	sendEvent(t, unique("evt"), o.ID, `"24100"`).wantError(t, http.StatusUnprocessableEntity) // paise are never guessed
+	sendEvent(t, unique("evt"), o.ID, `"241.00"`).wantStatus(t, http.StatusOK)
+	c.wantOrder(t, o.ID, "ACCEPTED")
+}
+
 // PICKED_UP and DELIVERED need an assigned rider, so M4_dispatch tests them.
 func orderStateMachine(t *testing.T) {
 	c := newCity(t, 1, 1, 2)
@@ -245,6 +267,10 @@ func payments(t *testing.T) {
 		setStatus(t, o.ID, "READY", c.Restaurants[0].Token).wantStatus(t, http.StatusOK)
 		sendEvent(t, id, o.ID, o.Total.String()).wantStatus(t, http.StatusOK)
 		c.wantOrder(t, o.ID, "READY")
+	})
+	t.Run("an_event_without_a_type_is_refused", func(t *testing.T) {
+		body := `{"id":"evt_1"}`
+		call(t, "POST", "/api/payments/webhook", "", body, "X-Signature", sign(webhookSecret, time.Now(), body)).wantError(t, http.StatusBadRequest)
 	})
 	t.Run("unknown_order", func(t *testing.T) {
 		sendEvent(t, unique("evt"), "00000000-0000-4000-8000-000000000000", "1").wantError(t, http.StatusNotFound)

@@ -304,6 +304,7 @@ export interface paths {
          *
          *     A repeated event id changes nothing and answers `duplicate: true`. A payment for a cancelled order
          *     sets `payment_status` to `REFUND_DUE`. Correctly signed events of other types are accepted and ignored.
+         *     One without a `type` is a 400. The amount is in rupees.
          */
         post: operations["paymentWebhook"];
         delete?: never;
@@ -842,7 +843,7 @@ export interface components {
             id: string;
             token: string;
         };
-        /** @description `latitude` and `longitude` are accepted as aliases in requests */
+        /** @description `latitude`, and `longitude` or `lon`, are accepted as aliases in requests */
         Point: {
             /** Format: double */
             lat: number;

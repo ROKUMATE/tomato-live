@@ -53,14 +53,16 @@ func TestViewerMayOnlyRead(t *testing.T) {
 		}
 		method, path, _ := strings.Cut(route, " ")
 		path = strings.NewReplacer("{id}", uuid.NewString(), "{offerId}", uuid.NewString()).Replace(path)
-		rec := a.do(t, method, path, `{}`, token)
-		if slices.Contains(open, route) {
-			if rec.Code != http.StatusOK {
-				t.Errorf("%s: got %d: %s", route, rec.Code, rec.Body)
+		for _, path := range []string{path, path + "/"} {
+			rec := a.do(t, method, path, `{}`, token)
+			if slices.Contains(open, route) {
+				if rec.Code != http.StatusOK {
+					t.Errorf("%s: got %d: %s", route, rec.Code, rec.Body)
+				}
+				continue
 			}
-			continue
+			assertError(t, rec, http.StatusForbidden, "FORBIDDEN")
 		}
-		assertError(t, rec, http.StatusForbidden, "FORBIDDEN")
 	}
 	for _, route := range open {
 		if !slices.Contains(routes(t, a.router), route) {

@@ -510,15 +510,45 @@ func (a *api) delayed(t *testing.T, reason string, customer, kitchen actor) uuid
 		a.exec(t, offer+`'ACCEPTED', 100, `+ago+`75), `+ago+`75), `+ago+`75))`, id, rider)
 		set(`rider_id = $2, status = 'PICKED_UP', picked_up_at = `+ago+`70)`, rider)
 	}
-	if reason == "RIDER_OFFLINE" {
-		// They fell silent long ago, and are back in Redis only as that.
-		ctx, key := t.Context(), scan[string](t, a, `SELECT $1::text`, a.store.LocationChannel(rider))
-		if err := a.rdb.HSet(ctx, strings.TrimSuffix(key, ":loc"),
-			"lat", 12.97, "lng", 77.59, "ts", time.Now().Add(-74*time.Minute).UnixMilli(), "v", 5.5).Err(); err != nil {
+	if reason == "RIDER_OFFLINE" || reason == "RIDER_SLOW" {
+		seen := time.Now()
+		if reason == "RIDER_OFFLINE" {
+			seen = seen.Add(-74 * time.Minute) // silent since long ago
+		}
+		if err := a.rdb.HSet(t.Context(), a.riderKey(rider), "lat", 12.97, "lng", 77.59, "ts", seen.UnixMilli(), "v", 5.5).Err(); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return id
+}
+
+// riderKey is where Redis has the last position of a rider.
+func (a *api) riderKey(rider uuid.UUID) string {
+	return strings.TrimSuffix(a.store.LocationChannel(rider), ":loc")
+}
+
+// A rider whose phone never sent anything is not slow. Nobody knows how they do. But
+// after a restart of Redis that is true of everybody until their next ping.
+func TestRiderWhoNeverSentAPosition(t *testing.T) {
+	t.Parallel()
+	for _, tt := range []struct {
+		redisUpFor time.Duration
+		want       string
+	}{{2 * time.Hour, "RIDER_OFFLINE"}, {5 * time.Second, "RIDER_SLOW"}} {
+		a := newAPIWith(t, options{redisUpFor: tt.redisUpFor})
+		c := a.city(t, 0, 1, 1)
+		id := a.delayed(t, "RIDER_SLOW", c.Customers[0], c.Restaurants[0])
+		a.wantAnswer(t, a.ask(t, c.Customers[0].Token, whyLate, id), "template", id, delayWords["RIDER_SLOW"])
+		rider := scan[uuid.UUID](t, a, `SELECT rider_id FROM orders WHERE id = $1`, id)
+		if err := a.rdb.Del(t.Context(), a.riderKey(rider)).Err(); err != nil {
+			t.Fatal(err)
+		}
+		got := a.ask(t, c.Customers[0].Token, whyLate, id)
+		a.wantAnswer(t, got, "template", id, delayWords[tt.want])
+		if *got.Facts.DelayReason != tt.want {
+			t.Errorf("with Redis up for %v the reason is %s, want %s", tt.redisUpFor, *got.Facts.DelayReason, tt.want)
+		}
+	}
 }
 
 var delayWords = map[string]string{

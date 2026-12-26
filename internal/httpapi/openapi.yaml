@@ -10,6 +10,8 @@ info:
     Every error, including 404, 405 and 500, has the same shape: see the `Error` schema.
     Quote its `request_id` when reporting a problem.
 
+    Numbers in a request may also be sent as text (`"2"` for `2`), and a path may end in a slash.
+
     **Limits per minute.** For each account: 600 new orders, 600 pings, 30,000 `GET` requests, 20 support
     questions, and 3,000 other requests. For each IP address: 60 logins and registrations together, and
     120 calls each to `/api/eval/actors` and `/api/eval/viewer`. The payment webhook has none. You can use a whole minute's worth at
@@ -361,7 +363,7 @@ paths:
             schema:
               type: object
               required: [lat, lng]
-              description: '`latitude` and `longitude` are accepted as aliases'
+              description: '`latitude`, and `longitude` or `lon`, are accepted as aliases'
               properties:
                 lat: {type: number, format: double, minimum: -85.05, maximum: 85.05}
                 lng: {type: number, format: double, minimum: -180, maximum: 180}
@@ -494,6 +496,7 @@ paths:
 
         A repeated event id changes nothing and answers `duplicate: true`. A payment for a cancelled order
         sets `payment_status` to `REFUND_DUE`. Correctly signed events of other types are accepted and ignored.
+        One without a `type` is a 400. The amount is in rupees.
       parameters:
         - name: X-Signature
           in: header
@@ -888,7 +891,7 @@ components:
       type: apiKey
       in: query
       name: access_token
-      description: For `/api/orders/{id}/track` only, because a browser's `EventSource` can't send headers
+      description: For `/api/orders/{id}/track` only, because a browser's `EventSource` can't send headers. `token` works as well.
 
   parameters:
     Recent:
@@ -1350,7 +1353,7 @@ components:
 
     Point:
       type: object
-      description: '`latitude` and `longitude` are accepted as aliases in requests'
+      description: '`latitude`, and `longitude` or `lon`, are accepted as aliases in requests'
       required: [lat, lng]
       properties:
         lat: {type: number, format: double, minimum: -90, maximum: 90}

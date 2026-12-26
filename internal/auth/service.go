@@ -73,10 +73,10 @@ func (s *Service) register(ctx context.Context, in registerRequest) (dbgen.User,
 				return fmt.Errorf("encode menu: %w", err)
 			}
 			return q.CreateRestaurant(ctx, dbgen.CreateRestaurantParams{
-				ID: user.ID, Lat: in.point.Lat, Lng: in.point.Lng, PrepMinutes: *in.PrepMinutes, Menu: items,
+				ID: user.ID, Lat: in.point.Lat, Lng: in.point.Lng, PrepMinutes: int32(*in.PrepMinutes), Menu: items, //nolint:gosec // normalize checked the range
 			})
 		case Rider:
-			return q.CreateRider(ctx, dbgen.CreateRiderParams{ID: user.ID, Capacity: *in.Capacity})
+			return q.CreateRider(ctx, dbgen.CreateRiderParams{ID: user.ID, Capacity: int32(*in.Capacity)}) //nolint:gosec // as above
 		}
 		return nil
 	})

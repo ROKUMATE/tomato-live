@@ -172,7 +172,8 @@ func (f *feed) read(ctx context.Context) error {
 		known.route = routes[*order.RiderID]
 		// First follow, then look: a ping in between is not lost.
 		f.hub.follow(f, *order.RiderID)
-		f.see(f.hub.positions(ctx, *order.RiderID)[*order.RiderID])
+		at, _ := f.hub.positions(ctx, *order.RiderID)
+		f.see(at[*order.RiderID])
 	}
 	if f.name == "" && order.RiderID != nil {
 		names, err := dbgen.New(f.hub.pool).ListUserNames(ctx, []uuid.UUID{*order.RiderID})

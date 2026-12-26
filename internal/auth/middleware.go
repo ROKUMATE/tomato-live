@@ -14,7 +14,9 @@ import (
 
 type principalKey struct{}
 
-const streamTokenParam = "access_token"
+// streamTokenParams are the names of the token in a query. The first is documented, the
+// second is what people try.
+var streamTokenParams = []string{"access_token", "token"}
 
 // PrincipalFrom returns the caller. It is only set behind Authenticate.
 func PrincipalFrom(ctx context.Context) (Principal, bool) {
@@ -41,14 +43,18 @@ func (t *Tokens) Authenticate(next http.Handler) http.Handler {
 
 // AuthenticateStream is Authenticate for the tracking stream alone. A browser's
 // EventSource can't set headers, so without an Authorization header the token may
-// also come as ?access_token=. It is taken out of the URL, so that nothing behind
-// this can log it.
+// also come as ?access_token= or ?token=. It is taken out of the URL, so that
+// nothing behind this can log it.
 func (t *Tokens) AuthenticateStream(next http.Handler) http.Handler {
 	next = t.Authenticate(next)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if query := r.URL.Query(); query.Has(streamTokenParam) {
-			raw := query.Get(streamTokenParam)
-			query.Del(streamTokenParam)
+		for _, name := range streamTokenParams {
+			query := r.URL.Query()
+			if !query.Has(name) {
+				continue
+			}
+			raw := query.Get(name)
+			query.Del(name)
 			r = r.Clone(r.Context())
 			r.URL.RawQuery = query.Encode()
 			r.RequestURI = r.URL.RequestURI()
@@ -98,7 +104,7 @@ func ConfineViewer(evalMode bool, may func(*http.Request) bool) func(http.Handle
 				}
 				if !may(r) {
 					respond.Error(r.Context(), w, respond.NewError(http.StatusForbidden, "FORBIDDEN",
-						"Your role ("+string(p.Role)+") can only read orders and ops"))
+						"Your role ("+string(p.Role)+") can only read GET /api/orders and GET /api/ops/..."))
 					return
 				}
 			}

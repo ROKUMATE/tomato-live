@@ -203,7 +203,8 @@ function Foot({ role, turn, order, state, press, pressed, href }: Props & { role
           </a>
         )}
       </p>
-      <p className="min-h-5 truncate text-15 leading-5 font-medium text-ink-soft">{state.calls[role]}</p>
+      {/* An address with two ids takes three lines. The button above must not move when it comes. */}
+      <p className="min-h-15 text-15 leading-5 font-medium [overflow-wrap:anywhere] text-ink-soft">{state.calls[role]}</p>
     </div>
   )
 }

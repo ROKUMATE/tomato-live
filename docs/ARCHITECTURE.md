@@ -133,7 +133,15 @@ An assigned order stays READY with `rider_id` set. Don't invent an ASSIGNED stat
 {"restaurant_id": "…", "items": [{"name": "Masala Dosa", "quantity": 2, "price": 120}], "dropoff": {"lat": 12.97, "lng": 77.59}}
 ```
 
-Aliases: `restaurantId`; `item_id`, `id` (for `menu_item_id`); `qty`; `unit_price`; `delivery_location`, `delivery_address`, `drop`; and `latitude`, `longitude` in every position. Missing dropoff uses the customer's stored address (`customers`), and with neither it is a 400. A `delivery_address` sent as text has no coordinates, so it is ignored like an unknown field. Text in `dropoff`, `delivery_location` or `drop` is a mistake: a 400, except in EVAL_MODE, which ignores it. `menu_item_id` always uses the server's menu price. Client-supplied prices are honoured only in EVAL_MODE, and an item with no price there uses the restaurant's default menu price, which is that of the first dish on its menu. Outside EVAL_MODE, unknown items are a 400. Say this in the README, since trusting client prices in production would be a real bug.
+Aliases: `restaurantId`; `menuItemId`, `item_id`, `id` (for `menu_item_id`); `qty`; `unit_price`, `unitPrice`; `delivery_location`, `delivery_address`, `drop`, `dropoff_location`, `destination`, `location`, `address`; and `latitude`, `longitude`, `lon` in every position. Missing dropoff uses the customer's stored address (`customers`), and with neither it is a 400. A `delivery_address` or `address` sent as text has no coordinates, so it is ignored like an unknown field. Text in any of the others is a mistake: a 400, except in EVAL_MODE, which ignores it. An object without any coordinate, like `{"street": "12 MG Road"}`, counts as text. `menu_item_id` always uses the server's menu price. Client-supplied prices are honoured only in EVAL_MODE, and an item with no price there uses the restaurant's default menu price, which is that of the first dish on its menu. Outside EVAL_MODE, unknown items are a 400. Say this in the README, since trusting client prices in production would be a real bug.
+
+**Two ways to write the same thing.** The brief leaves these open, so on every route both work:
+
+- **A number may also be text**, `"2"` for `2`: positions, quantities, prices, counts, capacities, and the webhook's `amount`. What isn't a number stays a 400 (`"two"`, `"null"`, `1.5` dishes), and money stays exact. The webhook's event `id` may be a number.
+- **A path under `/api/` may end in a slash.** It is taken off before routing, so the rights of a viewer and the rate limits see the same path.
+- **A role may be in capitals** at registration. Admin and viewer are refused in any spelling.
+
+Not accepted, because a guess could be wrong: a webhook amount in paise, which is a 422 `AMOUNT_MISMATCH`.
 
 ## 6. Rider locations
 
@@ -205,11 +213,13 @@ If a worker dies, the lease runs out and another picks the order up. `ready_at` 
 2. `UPDATE riders SET load = load + 1 WHERE id=$1 AND load < capacity RETURNING id`. No row: roll back, next candidate.
 3. Insert the offer with `expires_at = clock_timestamp() + 30s`, set the job's `run_at` to match, commit.
 4. Unique violation on `one_live_offer`: roll back and stop. Another worker already offered it.
-5. No candidate at all: a transaction of its own locks the order, deletes the job if the order is finished, does nothing if it has a live offer by now, and sets `waiting`, and `run_at` to the **next whole second** of the database clock.
+5. No candidate at all: a transaction of its own locks the order, deletes the job if the order is finished, does nothing if it has a live offer by now, and sets `waiting`, and `run_at` to the **next whole second** of the database clock. An order that has been READY for over 10 minutes gets the next second whose last digit fits its id, so its turn comes every 10 seconds.
 
 **Why the next whole second (changed from `clock_timestamp() + 1s`).** Ordering by `ready_at` can only choose between orders that are due at the same time. With +1s each waiting order keeps a phase of its own. A has waited 10 minutes and is due at 1.0 and 2.0. B has waited 2 seconds and is due at 1.9. A slot frees at 1.5, B wakes up alone at 1.9 and takes it, and A finds nobody at 2.0. This can go on for ever. When all of them are due on the second, the longest-waiting order is leased first. What remains is the price above: a brand-new READY order is tried at once, before all of them.
 
-If 10 candidates in a row turn out to be full, or the list ends, the free riders are loaded again. A worker gives up after 5s, when its lease ends. When Redis doesn't answer, the order is tried again on the next second, but that is not recorded as "no rider".
+**Why old orders come only every 10 seconds.** Orders are never dropped, so the leftovers of old test runs are tried for ever. Every second, 2,500 of them are more than 8 workers can do, and any order that waits has to queue among them. After 10 minutes a second more or less no longer matters, so such an order comes every 10 seconds, on a second that the last byte of its id picks. That spreads them evenly, about 250 on each. Measured on GitHub's machines (`make measure`, 2,500 leftovers at the same place, two machines): a waiting order got a rider who became free after 7.6 to 8.2s before (median), and after 1.0 to 1.8s now. The price: an old order may see a free rider up to 10 seconds later, and a younger waiting order can take that rider first. The order of leasing, the locks and the guards are the same, and a decline or an expired offer is still followed up at once.
+
+If 10 candidates in a row turn out to be full, or the list ends, the free riders are loaded again. A worker gives up after 5s, when its lease ends. When Redis doesn't answer, the order is tried again in the same way, but that is not recorded as "no rider".
 
 **Decline, one tx:** lock the order, move the offer from PENDING to DECLINED (same conditions as accept), `load - 1`, `run_at = clock_timestamp()`. After the commit, nudge a worker.
 
@@ -261,7 +271,7 @@ The same rider repeating a successful accept gets 200 with the same body, becaus
 - **No status is skipped.** A payment, ACCEPTED and READY may commit within milliseconds, so one read can find several steps. The feed sends each of them, in order.
 - **Slow clients.** Each client has a queue that never blocks the feed. It keeps every status, of which an order has only a few, and only the newest location and ETA. A status throws away the location that waits before it, so an old status can't follow a new one.
 - `: ping` comment every 15s, `X-Accel-Buffering: no`, flush after each event. The server's read and write timeouts are off on this route. Instead every write has 10s, or a client that stops reading would hold a goroutine for ever. Send the final status, then close on DELIVERED or CANCELLED. A shutdown closes all streams first, because `http.Server.Shutdown` would wait for them.
-- Auth by `Authorization` header, or `?access_token=` because `EventSource` can't set headers. Only this route reads that parameter, and it is taken out of the URL before anything can log it.
+- Auth by `Authorization` header, or `?access_token=` because `EventSource` can't set headers (`?token=` works too). Only this route reads those parameters, and they are taken out of the URL before anything can log it.
 - Rider location is visible only to that order's customer, rider, restaurant and admins, and only until the order is finished. Otherwise a customer could follow the rider to the next one's home.
 - `GET /api/orders/{id}` has the same `rider`, `eta_seconds` and `eta_at`. Without Redis, the rider has no position.
 
@@ -283,7 +293,7 @@ With two orders, the rider delivers what they carry before the next pickup, and 
 6. Amount ≠ total: 422 and roll back, so a corrected event with the same id can still work.
 7. Already paid by another event: keep the record, change nothing, 200. Cancelled order: `REFUND_DUE`, 200. Otherwise mark paid and move PLACED to ACCEPTED.
 
-Correctly signed events of any other type get 200 and do nothing.
+Correctly signed events of any other type get 200 and do nothing. One without a `type` is no event, so it gets a 400.
 
 **Why the lock comes first.** The foreign key makes the insert take a `KEY SHARE` lock on the order. Two different events for one order can both hold that lock, and then each waits for the other before it can have `FOR UPDATE`: a deadlock. Locking first also keeps the order → offer → rider rule of section 7.
 
@@ -294,7 +304,7 @@ Test vector, secret `whsec_aiopen_r2_test`, `t=1700000000`, body `{"id":"evt_1"}
 
 ## 10. AI support
 
-`POST /api/support/ask {"question", "order_id"?}` (aliases `message` and `orderId`). No order id: use the caller's most recent order, and if they have none, say so kindly with a 200. Someone else's or an unknown order id: 404.
+`POST /api/support/ask {"question", "order_id"?}` (aliases `message`, `query` and `orderId`). No order id: use the caller's most recent order, and if they have none, say so kindly with a 200. Someone else's or an unknown order id: 404.
 
 **The model words the answer, our code states the facts.** The model writes placeholders, `{{status}}`, `{{eta}}` and `{{delay_reason}}`, and our code fills them in after checking the text. Response:
 
@@ -318,7 +328,7 @@ Test vector, secret `whsec_aiopen_r2_test`, `t=1700000000`, body `{"id":"evt_1"}
 | `RESTAURANT_SLOW` | From accepted to ready, less the prep time. Also a paid order that the restaurant has not accepted |
 | `NO_RIDER_AVAILABLE` | From ready until a rider took it, less the time in which an offer was open |
 | `RIDERS_NOT_RESPONDING` | The time in which offers were open that ran out or were declined |
-| `RIDER_OFFLINE` | Since the rider's last ping, once that is more than `OFFLINE_AFTER` ago |
+| `RIDER_OFFLINE` | Since the rider's last ping, once that is more than `OFFLINE_AFTER` ago. If Redis knows no ping, since the assignment or since Redis started, whichever is later: it forgets everything in a restart. Not while Redis is down |
 | `RIDER_SLOW` | From assigned to delivered (or to the ETA), less the handoff, the ride that was planned, and the time offline |
 
 Each comes with its evidence ("ready at 14:02, first offer at 14:09, no free rider nearby", in UTC). An order whose food is just ready can be running late although nothing has cost time yet, because its ETA counts the way of a rider who has yet to be found. That is `NO_RIDER_AVAILABLE` too.

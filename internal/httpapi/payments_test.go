@@ -91,6 +91,12 @@ func TestWebhookRejects(t *testing.T) {
 	signed("unknown order", paymentEvent("evt_1", uuid.New(), "240"), 404, "ORDER_NOT_FOUND")
 	signed("order id is not a uuid", paymentEvent("evt_1", "42", "240"), 404, "ORDER_NOT_FOUND")
 	signed("3 decimals", paymentEvent("evt_1", o.ID, "240.001"), 400, "VALIDATION_FAILED")
+	signed("amount that is not a number", strings.Replace(good, "240", `"null"`, 1), 400, "VALIDATION_FAILED")
+	signed("wrong amount as text", strings.Replace(good, "240", `"239.99"`, 1), 422, "AMOUNT_MISMATCH")
+	signed("paise", paymentEvent("evt_1", o.ID, "24000"), 422, "AMOUNT_MISMATCH")
+	signed("no type", strings.Replace(good, `"type"`, `"kind"`, 1), 400, "VALIDATION_FAILED")
+	signed("empty object", `{}`, 400, "VALIDATION_FAILED")
+	signed("event id that is no text", strings.Replace(good, `"evt_1"`, `{}`, 1), 400, "VALIDATION_FAILED")
 	signed("no event id", paymentEvent("", o.ID, "240"), 400, "VALIDATION_FAILED")
 	signed("not json", "{", 400, "MALFORMED_JSON")
 	signed("over 64 KB", good+strings.Repeat(" ", 64<<10), 413, "BODY_TOO_LARGE")
@@ -122,6 +128,23 @@ func TestWebhookIgnoresOtherEventTypes(t *testing.T) {
 		}
 	}
 	a.assertPaid(t, o.ID, "PLACED", "PENDING", 0)
+}
+
+// Some clients put quotes around every number, or none around an id.
+func TestWebhookReadsTextAndNumbersAlike(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t)
+	c := a.city(t, 0, 1, 1)
+	o := a.newOrder(t, c.Customers[0], c.Restaurants[0].ID)
+	body := strings.NewReplacer(`"evt_1"`, `42`, `240`, `"240.00"`).Replace(paymentEvent("evt_1", o.ID, "240"))
+	if got := decode[webhookResult](t, a.signedWebhook(t, body), http.StatusOK); got.Duplicate {
+		t.Error("the first event is called a duplicate")
+	}
+	a.assertPaid(t, o.ID, "ACCEPTED", "PAID", 1)
+	if got := decode[webhookResult](t, a.signedWebhook(t, paymentEvent("42", o.ID, "240")), http.StatusOK); !got.Duplicate {
+		t.Error("42 and \"42\" are two events")
+	}
+	a.assertPaid(t, o.ID, "ACCEPTED", "PAID", 1)
 }
 
 func TestCorrectedEventMayReuseItsID(t *testing.T) {

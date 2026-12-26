@@ -279,7 +279,7 @@ Not on the canvas. For registered accounts, made of the parts above: a 52 px wor
 
 ### Demo, `/demo`
 
-1440 px. Customer, restaurant, rider and ops side by side, following one order through six stages: placed, preparing, offered, to the restaurant, on the way, delivered. "Your turn" marks the column with the next button. The last line of every column is the call that it has just made, because the judges came for the API.
+1440 px. Customer, restaurant, rider and ops side by side, following one order through six stages: placed, preparing, offered, to the restaurant, on the way, delivered. "Your turn" marks the column with the next button. The last line of every column is the last call that changed something, a POST with its real address and its status, because the judges came for the API. It stays until the next one. Asking, the stream and the riders' positions come every few seconds, so they show only while there is no such call. Ops only asks.
 
 States: the six stages (`Demo` can be clicked through), starting (`Starting`), nobody accepts (`DemoNoRider`), no answer (`DemoFailed`).
 
@@ -408,7 +408,7 @@ Each picture was put next to its artboard, at its drawn size.
 | The support answer and the banner at 1440 px are as wide as the column | not drawn |
 | **Demo:** "Play it for me", "Open full screen" and the band after delivery | asked for later than the canvas |
 | **Demo:** 3 riders online, and other codes and streets | the canvas has 10. Our demo creates 3, enough for two expired offers |
-| **Demo:** the last call is shortened, `GET …/offers · 200` | a whole id would fill the line |
+| **Demo:** the last call that changed something has its whole address, on up to three lines. Calls that only ask are shortened, `GET …/offers · 200` | the canvas has one line. What a judge wants to try needs its ids, and the rest is only there to show that something happens |
 | **Ops:** buttons for zooming and for the whole city on the map | the canvas moves nothing. Without them the map can't be used with a keyboard |
 | **Ops:** the map's own names, and which red squares are merged | they follow from the zoom and the size of the window |
 | **Rider:** distances in steps of 10 m under 1 km | the canvas says "670 m" too. Tracking keeps its steps of 50 m |

@@ -4,7 +4,7 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons), 7 (deployment) and 8 (rate limits, batching, surge) are merged. Step 9 part one is merged into `main`: the design of the frontend (`web/DESIGN.md`), the API for it, the foundation, tracking and home. Part two is on branch `step-9c-screens`, not merged: the rider, restaurant, ops and demo pages, `?recent=true` for leftovers, and support that answers wholly in Hindi. Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
+Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons), 7 (deployment) and 8 (rate limits, batching, surge) are merged. Step 9 (all pages, their design in `web/DESIGN.md`, and the API for them) is merged too. Step 10, a review without new features, is on branch `step-10-review`, not merged. Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
 
 Working:
 - Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
@@ -85,7 +85,11 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **`LLM_DAILY_LIMIT` counts requests to the model, not questions.** One question takes two or three. The SDK's own retries are off, because the limit wouldn't see them. `TestToolRoundsAndRetriesAreLimited`.
 - **`tool_calls` is what the model called**, so it is empty without a key. Our own reads are not passed off as tool calls.
 - **The rules count from the promise.** So a payment that took long is no reason once the order is accepted, and the costs add up to the delay. `TestCostsAddUpToTheDelay`.
-- **A rider whose position nobody knows is not called offline.** It can also mean that Redis is down.
+- **A rider without any position is offline, but only as far as Redis can know** (`RiderPosition.UnseenSince`). It counts from the assignment or from the start of Redis, whichever is later, because a restart forgets everybody until their next ping. When Redis doesn't answer, the rider is not called offline. `TestRiderWhoNeverSentAPosition`, `TestUnseenRider`.
+- **Where the brief is open, both readings work** (ARCHITECTURE section 5): numbers as text (`platform/lenient`), a slash at the end (`trimSlash`), more names for a field. Found by somebody who tested us with only the brief. `Two_ways_to_write_it` in the contract tests.
+- **`lenient` never returns an error.** The JSON decoder loses the field's name when an own type fails. So what isn't a number becomes one that no range allows (NaN, or the smallest int), and every field that uses it must check its range.
+- **A webhook amount is in rupees only** (the user's choice). Paise are a 422, because 24000 could also be a wrong amount.
+- **An event without a `type` is a 400**, while one of another type is a 200 that does nothing.
 - **Running late without a cost** is `NO_RIDER_AVAILABLE`: the ETA of an order without a rider assumes one 2 km away, which the promise didn't plan for when the kitchen needs longer than that. It happens to many orders for the moment between ready and assigned.
 - **`Hub.Live` is `LiveMany` for one order**, so that the delay report costs a fixed number of queries. `TestLiveManyIsLiveForEach`.
 - **No `FINISHED_ONLY` any more**: nothing in the contract tests is pending.
@@ -114,7 +118,7 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **Order of checks on a status change:** not yours 403, then impossible move 409, then wrong role 403, then unpaid 409.
 - **Request hash** covers the whole JSON body, even fields we ignore, but not spacing or key order. A replay is looked up before pricing, so a menu change can't break a retry.
 - **Default menu price** is that of the menu's first dish. An item given by name takes the client's price in EVAL_MODE, and the menu's otherwise.
-- **An address sent as text** in `delivery_address` is ignored and the stored address is used. In `dropoff`, `delivery_location` or `drop` it is a 400, or ignored in EVAL_MODE (the user's choice).
+- **An address sent as text** in `delivery_address` or `address` is ignored and the stored address is used. In the other fields it is a 400, or ignored in EVAL_MODE (the user's choice).
 - **A numeric `id` in an order item** stands for its digits. Clients may send ids of their own there, which used to be ignored.
 - **Menus** come from an optional `menu` at registration (the user's choice). The server numbers the dishes `m1`, `m2`…
 - **Cancelling and accepting leave the dispatch job** for the worker to delete, as section 7 step A says.
@@ -135,11 +139,12 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **The main race must also pass on a small CI runner.** It failed there with the invariants intact: with `-race` on 2 slow CPUs, pings took over 1s (503) and dispatch ticks over 5s (the lease). So `make test` runs `test/race` last and by itself, riders in that test poll every 100–200ms and ping every 5s, and its lease is 30s. A 5xx or a logged error still fails it. To reproduce a slow runner, pin Postgres, Redis and the test binary to one CPU with `docker run --cpuset-cpus`.
 - **A job goes as soon as its order is found finished**, also in the offer and retry steps, not only in settle. Before, an order cancelled in the middle of a tick left its job until the lease ended. `TestOrderFinishedDuringATick`.
 - **Pools:** `DB_MAX_CONNS` is 30; compose Postgres allows 200 connections. Tests need a server that allows about 300 (the containers allow 500).
-- **Packages beyond the section 3 layout:** `httpapi/respond`, `httpapi/page`, `menu`, `platform/{money,geo,logging,reqid,pg/dbgen}`, `testkit`.
+- **Packages beyond the section 3 layout:** `httpapi/respond`, `httpapi/page`, `menu`, `platform/{money,geo,lenient,logging,reqid,pg/dbgen}`, `testkit`.
 
 ## Known gaps
 
-- **READY orders are never dropped.** Leftovers of old test runs are tried again and again for ever. New orders don't notice, but every waiting order has to share the workers with them. Measured with 8 workers, Docker on a laptop, and all leftovers at the same place: a waiting order got a rider who had become free within about 1.5s with 1,000 leftovers, and 7s with 2,500.
+- **READY orders are never dropped.** Leftovers of old test runs are tried again and again for ever, after 10 minutes only every 10 seconds (section 7). New orders don't notice them, but every waiting order shares the workers with them. Measured on GitHub's machines with 8 workers and 2,500 leftovers at the same place: a waiting order gets a rider who becomes free after 1.0 to 1.8s (median), and 7.6 to 8.2s before this change. Leftovers under 10 minutes still cost as much as before. `make measure`, and CI runs it.
+- **An order that has waited for over 10 minutes can miss a rider** who is free only between two of its tries, and a younger waiting order gets them.
 - **A leftover rider can still cost an order 30s.** When all riders of its own batch are full, an order in its first minute as READY may be offered to a rider of an earlier run who was seen within the last minute. Nobody answers. It follows from the 60s rule, and ends a minute after the earlier run. The other way round, a leftover order can take a rider of the new run during its own first minute.
 - **Batches can't help when riders and restaurants come from separate calls.** Such an order has no riders of its own, so everybody nearby will do, leftovers included.
 - **In a lasting shortage new orders win.** They are tried at once and go first, so an old order can wait until the stream of new ones thins out.
@@ -163,8 +168,10 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **There are no backups** of the server's database.
 - **The demo runs in the visitor's tab.** Closed too early, its order stays where it was and becomes a leftover. It also needs `MOCK_PAYMENTS`.
 - **The rider, board and ops pages poll** (every 1s, every 5s, and every 2 to 10s); only tracking and the demo's customer have a stream.
+- **Nobody has attacked the API on purpose yet.** Step 10 planned it, and the safety filter of the model stopped the subagent before it reported anything. The rules it was to try have tests of their own (`TestOrdersOfOthersAre403`, `TestWebhookRejects`, `TestViewerMayOnlyRead`, `TestNoTokenInTheLogs`, `support/check_test.go`, `limits_test.go`), but those were written by whoever wrote the code. The git history was searched for secrets, and there are none.
+- **A client that knows the brief alone still gets a 400 or 422** for: an amount in paise or none, a float sum like 299.96999999999997, a timestamp in milliseconds, no `Idempotency-Key`, `/api/eval/actors` without `near`, and a registration without a name or role. Each could hide a real mistake.
 - **Not tried:** a real phone, a screen reader, and the maps in Firefox. In `heavy.yml` WebKit passes everything, and Firefox 93 of 102: GitHub's machine gives it no WebGL ("AllowWebgl2:false"), so the 8 tests that need a map fail and the pages show their list instead. The ninth (`rider no-position`) waits for the browser to refuse a position, and headless Firefox leaves the question open. Playwright's Firefox doesn't start on macOS 27.3.
-- **The CI job `production` sometimes finds port 443 taken** on GitHub's machine (twice so far). Running that job again helps.
+- **On some of GitHub's machines their own `outbound-proxy` holds 127.0.0.2:443** (3 of 12 looked at; actions/runner-images#15496). `scripts/ci-ports.sh` then publishes Caddy on 127.0.0.1 only. Anybody else on ports 80 or 443 fails the job `production`, with their name.
 - **A tracking page that is opened late has no trail**, on purpose.
 - **Two traces of registered people reach a viewer**, neither with a name: `batched_with` can hold the id of an order the viewer can't see, and a test rider's `load` counts every order they carry.
 - Menus can't be changed after registration.
@@ -189,4 +196,5 @@ Three pairs were planned. The first try ran six stacks at once, overloaded Docke
 ## What's next
 
 1. **Deployment day**: `docs/DEPLOY.md`. The GitHub repository is still private, and the brief wants it public. The home page will link to it too.
-2. **Merge step 9C** when the user asks.
+2. **Merge step 10** when the user asks.
+3. **An attack by somebody who didn't write the code**, see "Known gaps". For the user to decide how.

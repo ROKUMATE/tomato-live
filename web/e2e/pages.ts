@@ -244,11 +244,20 @@ const stages: Record<string, Order> = {
 const session: Session = {
   order: demoOrder.id, customer: tokenOf('customer'), restaurant: tokenOf('restaurant'), viewer: tokenOf('viewer'), pickup: PICKUP, dropoff: DOOR,
   riders: [{ id: idOf('A'), token: 'a', at: { lat: 12.9779, lng: 77.6362 } }, { id: idOf('B'), token: 'b', at: { lat: 12.9629, lng: 77.6492 } }, { id: idOf('C'), token: 'c', at: { lat: 12.9679, lng: 77.6272 } }],
-  ride: null, active: NOW, playing: false, lost: null,
+  ride: null, active: NOW, playing: false, lost: null, posted: {},
 }
 const demoOffer: Offer = { ...offer, order_id: demoOrder.id, restaurant_name: 'Dosa Corner', expires_at: new Date(NOW + 25_500).toISOString(), pickup: PICKUP, dropoff: DOOR }
 const saved = (more: Partial<Session> = {}) => (page: Page) =>
   page.addInitScript((s) => sessionStorage.setItem('tomato.demo', s), JSON.stringify({ ...session, ...more }))
+/** The last calls that changed something on the way to an order like this. */
+const postedFor = ({ id, status, rider_id }: Order): Session['posted'] => {
+  const [own, theirs] = [`POST /api/orders/${id}/status`, `POST /api/riders/${idOf('C')}/offers/${offer.offer_id}/accept · 200`]
+  const rider = { PICKED_UP: `${own} PICKED_UP · 200`, DELIVERED: `${own} DELIVERED · 200` }[status as string] ?? (rider_id ? theirs : undefined)
+  return {
+    customer: status === 'PLACED' ? 'POST /api/orders · 201' : 'POST /api/payments/mock/pay · 200',
+    ...(['PLACED', 'ACCEPTED'].includes(status) ? {} : { restaurant: `${own} READY · 200` }), ...(rider && { rider }),
+  }
+}
 const played = (o: Order, offers: Offer[] = []) => {
   const events = [eventOf(o), ...(o.rider ? [eventOf(o, 'location')] : [])]
   let streams = 0
@@ -261,8 +270,9 @@ const played = (o: Order, offers: Offer[] = []) => {
 }
 const WIDE = { width: 1440, height: 832 }
 const ready = (page: Page) => page.getByText(/^GET /).first().waitFor({ state: 'attached' })
-const demoState = (name: string, as: string | null, says: PageState['says'], answers: PageState['answers'], more: Partial<PageState> = {}): PageState => ({
-  page: 'demo', name, heading: 'One order, live', says, answers, before: saved(), ...(as ? { drawn: { ...WIDE, as } } : {}), ...more,
+const demoState = (name: string, as: string | null, says: PageState['says'], answers: PageState['answers'], { session: own, ...more }: Partial<PageState> & { session?: Partial<Session> } = {}): PageState => ({
+  page: 'demo', name, heading: 'One order, live', says, answers,
+  before: saved({ ...('/api/orders/' in answers && { posted: postedFor(answers['/api/orders/'] as Order) }), ...own }), ...(as ? { drawn: { ...WIDE, as } } : {}), ...more,
 })
 
 const demo: PageState[] = [
@@ -272,10 +282,10 @@ const demo: PageState[] = [
   demoState('to-restaurant', 'Demo-3', ['To pickup at Dosa Corner', 'Picked up'], played(stages['toRestaurant']!)),
   demoState('on-the-way', 'OnTheWay', ['To the customer', 'Delivered'], played(stages['onTheWay']!)),
   demoState('delivered', 'Delivered', ['Delivered in 3 min 30 s', 'Start again', 'API docs', 'GitHub repo'], played(stages['delivered']!)),
-  demoState('no-rider', 'NoRider', ['The offer ran out at 8:39 pm', 'It went on to the next nearest rider'], played(stages['offered']!), { before: saved({ lost: { how: 'missed', at: NOW - 40_000 } }) }),
-  demoState('next-offer', null, [/The offer ran out at 8:39 pm, so the next nearest rider is asked now/, 'Accept'], played(stages['offered']!, [demoOffer]), { before: saved({ lost: { how: 'missed', at: NOW - 40_000 } }) }),
+  demoState('no-rider', 'NoRider', ['The offer ran out at 8:39 pm', 'It went on to the next nearest rider'], played(stages['offered']!), { session: { lost: { how: 'missed', at: NOW - 40_000 } } }),
+  demoState('next-offer', null, [/The offer ran out at 8:39 pm, so the next nearest rider is asked now/, 'Accept'], played(stages['offered']!, [demoOffer]), { session: { lost: { how: 'missed', at: NOW - 40_000 } } }),
   demoState('cancelled', null, ['Order 5F0C was cancelled', 'Start again'], played(stages['cancelled']!)),
-  demoState('playing', null, ['Take over'], played(stages['toRestaurant']!), { before: saved({ playing: true, ride: { rider: 2, goal: 'pickup', from: session.riders[2]!.at, since: NOW } }) }),
+  demoState('playing', null, ['Take over'], played(stages['toRestaurant']!), { session: { playing: true, ride: { rider: 2, goal: 'pickup', from: session.riders[2]!.at, since: NOW } } }),
   demoState('no-answer', 'Failed', ['No answer from the server', 'Try again'], played(stages['offered']!), {
     then: async (page, world) => {
       await ready(page)
