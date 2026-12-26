@@ -164,7 +164,13 @@ func (s *Service) answer(ctx context.Context, caller auth.Principal, id uuid.UUI
 	var text string
 	if mayUseModel {
 		var problem error
-		text, out.ToolCalls, problem = s.model.ask(ctx, s, caller, id, question)
+		text, out.ToolCalls, problem = s.model.ask(ctx, s, caller, id, question, func(ctx context.Context, text string) error {
+			f, err := s.load(ctx, caller, id)
+			if err != nil {
+				return nil // the load below fails too, and says why
+			}
+			return check(text, asked, f)
+		})
 		// The model took seconds, and the order may have moved on meanwhile. What we
 		// say has to be true now.
 		if known, err = s.load(ctx, caller, id); err != nil {

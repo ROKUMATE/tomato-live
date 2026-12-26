@@ -126,7 +126,9 @@ export interface paths {
          *     misses one is right again with the next. The stream ends after `DELIVERED` or `CANCELLED`.
          *     `EventSource` then connects again, so close it when you see one of those.
          *
-         *     An account can have 1,000 streams open at once. One more is a 429 `TOO_MANY_STREAMS`.
+         *     An account can have 1,000 streams open at once. One more is a 429 `TOO_MANY_STREAMS`. All
+         *     accounts together can have 5,000. After that the server is full, and everybody new gets a
+         *     503 `TOO_MANY_STREAMS_OPEN` with `Retry-After`.
          *
          *     A comment comes every 15 seconds, to keep proxies from closing a quiet connection.
          *
@@ -1278,9 +1280,14 @@ export interface operations {
             404: components["responses"]["OrderNotFound"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["Internal"];
-            /** @description `SHUTTING_DOWN`: the server is restarting, connect again in a few seconds */
+            /**
+             * @description `SHUTTING_DOWN`: the server is restarting, connect again in a few seconds.
+             *     `TOO_MANY_STREAMS_OPEN`: no room for another stream, try again after `Retry-After` seconds
+             */
             503: {
                 headers: {
+                    /** @description Seconds until you may try again. Only with `TOO_MANY_STREAMS_OPEN` */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {

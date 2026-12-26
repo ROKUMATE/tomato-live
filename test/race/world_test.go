@@ -130,7 +130,7 @@ func newWorld(t *testing.T, o options) *world {
 			Batching: batching, Surge: meter, SurgeRadius: 12_000,
 			Lease: o.lease, ReofferAfter: o.reofferAfter, Logger: slog.New(w.errors),
 		})
-		hub := track.NewHub(pool, store, clock.System)
+		hub := track.NewHub(pool, store, clock.System, 5000)
 		w.apps[i] = app{dispatcher: d, store: store, pool: pool, meter: meter, router: httpapi.NewRouter(httpapi.Deps{
 			Auth:     auth.NewService(pool, w.tokens),
 			Orders:   orders.NewService(pool, orders.Config{EvalMode: true, Nudge: d.Nudge, Changed: store.OrderChanged, Live: hub.Live, StopsBefore: hub.StopsBefore}),

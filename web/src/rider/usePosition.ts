@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ApiError, call } from '../api/client'
+import { SHARING } from '../api/session'
 import type { Point } from '../api/types'
 import { serverNow } from '../lib/clock'
 import { every } from '../lib/ticker'
@@ -12,10 +13,6 @@ import { hear } from './played'
 // asked: the demo sends the positions, and this only listens.
 
 const PING = 5000
-/** Which rider said yes in this tab, so a reload doesn't explain it all again. The next
- *  one to sign in here is asked anew. */
-const SHARED = 'tomato.sharing'
-
 /** ask: nobody has tapped yet. denied: the browser gives no position. */
 export type Sharing = 'ask' | 'on' | 'denied'
 
@@ -102,9 +99,11 @@ export function usePosition(me: Me, played: boolean): Position {
   return { sharing, trail, sent, storeDown, share }
 }
 
+/** A reload doesn't explain it all again. The next rider to sign in here is asked anew, and
+ *  so is everybody who comes by a link. */
 function saidYes(id: string): boolean {
   try {
-    return sessionStorage.getItem(SHARED) === id
+    return sessionStorage.getItem(SHARING) === id
   } catch {
     return false
   }
@@ -112,8 +111,8 @@ function saidYes(id: string): boolean {
 
 function sayYes(id: string | null): void {
   try {
-    if (id !== null) sessionStorage.setItem(SHARED, id)
-    else sessionStorage.removeItem(SHARED)
+    if (id !== null) sessionStorage.setItem(SHARING, id)
+    else sessionStorage.removeItem(SHARING)
   } catch {
     // Then it is explained again after a reload.
   }

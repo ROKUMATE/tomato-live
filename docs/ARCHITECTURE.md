@@ -80,7 +80,7 @@ test/deploy               a container that stands in for the server, to try the 
 web/                      frontend, built into the binary with go:embed. src/ is the code, e2e/ the browser tests, dist/ the build (not in git)
 test/contract             black-box tests against BASE_URL
 test/race                 dispatch race tests
-docs/                     BRIEF.md, ARCHITECTURE.md
+docs/                     BRIEF.md, ARCHITECTURE.md, API.md (by example), DEPLOY.md, WALKTHROUGH.md
 CONTEXT.md                living state, decisions, what's next
 ```
 
@@ -271,6 +271,7 @@ The same rider repeating a successful accept gets 200 with the same body, becaus
 - **No status is skipped.** A payment, ACCEPTED and READY may commit within milliseconds, so one read can find several steps. The feed sends each of them, in order.
 - **Slow clients.** Each client has a queue that never blocks the feed. It keeps every status, of which an order has only a few, and only the newest location and ETA. A status throws away the location that waits before it, so an old status can't follow a new one.
 - `: ping` comment every 15s, `X-Accel-Buffering: no`, flush after each event. The server's read and write timeouts are off on this route. Instead every write has 10s, or a client that stops reading would hold a goroutine for ever. Send the final status, then close on DELIVERED or CANCELLED. A shutdown closes all streams first, because `http.Server.Shutdown` would wait for them.
+- **A full server** refuses new streams with a 503 before it runs out of memory, and those who are connected notice nothing. The hub counts its clients under the lock that it holds for joining and leaving anyway.
 - Auth by `Authorization` header, or `?access_token=` because `EventSource` can't set headers (`?token=` works too). Only this route reads those parameters, and they are taken out of the URL before anything can log it.
 - Rider location is visible only to that order's customer, rider, restaurant and admins, and only until the order is finished. Otherwise a customer could follow the rider to the next one's home.
 - `GET /api/orders/{id}` has the same `rider`, `eta_seconds` and `eta_at`. Without Redis, the rider has no position.
@@ -315,7 +316,8 @@ Test vector, secret `whsec_aiopen_r2_test`, `t=1700000000`, body `{"id":"evt_1"}
 - **Tools:** `get_order`, `get_timeline`, `get_rider_and_eta`, `get_delay_reason`. Their only parameter is an optional `order_id`. The caller comes from the JWT and is never a parameter, and every tool checks access again, so a prompt injection can't read another customer's order. Their results hold no names, dish names, ids or coordinates, so a restaurant can't speak to the model through its menu.
 - **Checker** (`check.go`). It throws a text away that has a number or a unit of time outside the placeholders, an unknown placeholder, or a word for a status that isn't the real one, in English, Hindi and Hinglish. The same goes for the real status next to "not" or "will be", for "that is not true", for "on time" about an order that is late or running late, for an ETA of an order that nobody has accepted yet, and for an answer to "where?" without `{{status}}` or to "why?" without `{{delay_reason}}`. It also throws away every offer of something that nobody here does: updates, notifications, calls, refunds, compensation, or a person who takes over (`promise.go`). It is strict on purpose: a wrong rejection costs only a nicer sentence.
 - **The facts are read again after the model has answered**, and the text is checked against those. The order may have moved on in the meantime.
-- **Template.** After a rejected text, a timeout (8s for everything), a provider error, more than 4 rounds of tool calls, a reached limit, or without an API key, an English text made from the same facts takes over. Still a 200, with `source: "template"`.
+- **A second try.** When the checker refuses the model's first text, the model hears which rule it broke and writes once more, inside the same 8 seconds and counted by the same limits. The second text goes through the same checker, which knows nothing about tries. With the real model (`claude-haiku-5-5`, 26 December 2026) 3 of 60 answers needed it, and all 60 passed in the end.
+- **Template.** After a second rejected text, a timeout (8s for everything), a provider error, more than 4 rounds of tool calls, a reached limit, or without an API key, an English text made from the same facts takes over. Still a 200, with `source: "template"`.
 - **Words for the placeholders.** Hindi ones if the model wrote in Devanagari, English ones otherwise. That happens after the check, so the checker sees the same text as before.
 - **Cost.** 20 questions per user in any 60 seconds, then 429 with `Retry-After`. `LLM_DAILY_LIMIT` (500) counts the requests to the model per UTC day, before they are sent, and there are no retries that it wouldn't see. The counts are in Redis. Without Redis nobody can count, so templates answer. A question has at most 500 characters, and a reply of the model 1,024 tokens.
 - **Logs** never hold the question, the model's text or the API key. The provider's errors may quote the question, so only their HTTP status is logged.
@@ -359,6 +361,7 @@ A token bucket in Redis, one Lua script on Redis's own clock, which holds a minu
 - The numbers are high because the judges' 300 orders may come from one customer at one address, and their pings from one machine.
 - 429 `RATE_LIMITED` in the envelope, with `Retry-After`. Every limited route sends `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset`: the seconds until the bucket is full again.
 - At most 1,000 open tracking streams per account, counted in this process: 429 `TOO_MANY_STREAMS`.
+- At most `MAX_STREAMS` (5,000) open tracking streams in the whole process, however many accounts share them: 503 `TOO_MANY_STREAMS_OPEN` with `Retry-After`. This one protects the process, so the hub counts it (section 8) and it holds with `RATE_LIMIT=false` too.
 - **The client's address** is that of the connection. Behind Caddy that would be Caddy for everybody, so with `TRUSTED_PROXY=true`, which only the production stack sets, it is the **last** entry of `X-Forwarded-For`: the one that Caddy added. Everything before it came from the client. An IPv6 address counts as its /64, because one customer has all of those.
 - **Without Redis nobody is refused.** The limiter waits 500ms at most, logs it, and doesn't ask again for a second. Limits protect the service, so they must not take it down.
 
@@ -406,6 +409,8 @@ A client that hangs up gets no answer, and its request is a 499 in the logs, not
 Also: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/riders/:id/offers/:offerId/decline`, `GET /api/orders` (role-scoped list), `GET /api/restaurants`, `GET /api/ops/surge`, `GET /api/ops/riders`, `GET /healthz`, `GET /readyz`.
 
 ## 13. Walkthrough answers
+
+The long version, with a demo script and more questions, is in [WALKTHROUGH.md](WALKTHROUGH.md).
 
 **How do you prevent double assignment?** Three layers. The order row lock serialises everything about one order. A partial unique index allows one live-or-accepted offer per order, so the database refuses a second one even if the code is wrong. And a rider's slot is reserved by a conditional update when the offer is made, backed by a CHECK constraint.
 

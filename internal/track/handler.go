@@ -25,10 +25,19 @@ const (
 	// up a shutdown.
 	writeTimeout    = 10 * time.Second
 	shutdownTimeout = time.Second
+	// fullRetry is what we tell who finds no room, in seconds. Nobody knows when a
+	// stream will close.
+	fullRetry = "10"
 )
 
-var errClosing = respond.NewError(http.StatusServiceUnavailable, "SHUTTING_DOWN",
-	"The server is restarting, connect again in a few seconds")
+var (
+	errClosing = respond.NewError(http.StatusServiceUnavailable, "SHUTTING_DOWN",
+		"The server is restarting, connect again in a few seconds")
+	// errFull is about everybody's streams together. For those of one account there is
+	// a 429, from package ratelimit.
+	errFull = respond.NewError(http.StatusServiceUnavailable, "TOO_MANY_STREAMS_OPEN",
+		"The server has no room for another live stream. Try again in "+fullRetry+" seconds")
+)
 
 // Track handles GET /api/orders/{id}/track. Everything that can be refused is
 // refused before the stream starts, as an ordinary error.
@@ -39,9 +48,13 @@ func (h *Hub) Track(w http.ResponseWriter, r *http.Request) {
 		respond.Error(ctx, w, err)
 		return
 	}
-	c, leave, ok := h.join(id)
-	if !ok {
-		respond.Error(ctx, w, errClosing)
+	c, leave, err := h.join(id)
+	if err != nil {
+		if errors.Is(err, errFull) {
+			w.Header().Set("Retry-After", fullRetry)
+			slog.WarnContext(ctx, "a live stream was refused, MAX_STREAMS are open", "limit", h.most)
+		}
+		respond.Error(ctx, w, err)
 		return
 	}
 	defer leave()

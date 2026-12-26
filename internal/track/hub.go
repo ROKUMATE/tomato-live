@@ -30,6 +30,7 @@ type Hub struct {
 	pool  *pgxpool.Pool
 	store *riders.Store
 	now   clock.Clock
+	most  int // streams that may be open at once
 
 	// closing ends when the hub closes its streams.
 	closing context.Context
@@ -38,16 +39,18 @@ type Hub struct {
 
 	mu       sync.Mutex // held for moments only, never during I/O
 	closed   bool
+	streams  int                           // open ones, in all feeds
 	feeds    map[uuid.UUID]*feed           // by order
 	channels map[string]map[*feed]struct{} // who needs which Redis channel
 	resync   chan struct{}                 // channels gained or lost a key
 }
 
-// NewHub returns a Hub. Until Run it gets nothing from Redis.
-func NewHub(pool *pgxpool.Pool, store *riders.Store, now clock.Clock) *Hub {
+// NewHub returns a Hub that has at most maxStreams open at once. Until Run it gets
+// nothing from Redis.
+func NewHub(pool *pgxpool.Pool, store *riders.Store, now clock.Clock, maxStreams int) *Hub {
 	closing, stop := context.WithCancel(context.Background())
 	return &Hub{
-		pool: pool, store: store, now: now, closing: closing, close: stop,
+		pool: pool, store: store, now: now, most: maxStreams, closing: closing, close: stop,
 		feeds: map[uuid.UUID]*feed{}, channels: map[string]map[*feed]struct{}{}, resync: make(chan struct{}, 1),
 	}
 }
@@ -173,14 +176,18 @@ func (h *Hub) route(ctx context.Context, message any) {
 	}
 }
 
-// join adds a client to an order. leave must be called once the client is gone. ok
-// is false when the hub is closing.
-func (h *Hub) join(order uuid.UUID) (c *client, leave func(), ok bool) {
+// join adds a client to an order. leave must be called once the client is gone. It
+// fails when the hub is closing or full.
+func (h *Hub) join(order uuid.UUID) (c *client, leave func(), err error) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.closed {
-		return nil, nil, false
+		return nil, nil, errClosing
 	}
+	if h.streams >= h.most {
+		return nil, nil, errFull
+	}
+	h.streams++
 	f := h.feeds[order]
 	if f == nil {
 		ctx, stop := context.WithCancel(context.Background())
@@ -196,12 +203,13 @@ func (h *Hub) join(order uuid.UUID) (c *client, leave func(), ok bool) {
 	f.clients[c] = joined
 	f.changed = true // so that the snapshot is a fresh one
 	f.wake()
-	return c, func() { h.leave(f, c) }, true
+	return c, func() { h.leave(f, c) }, nil
 }
 
 func (h *Hub) leave(f *feed, c *client) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	h.streams--
 	delete(f.clients, c)
 	if len(f.clients) > 0 || h.feeds[f.id] != f {
 		return

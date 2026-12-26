@@ -129,8 +129,8 @@ describe('following', () => {
     f.stop()
   })
 
-  it('waits as long as the server asks', async () => {
-    line.answer = () => new Response('{"error":{"code":"RATE_LIMITED"}}', { status: 429, headers: { 'Retry-After': '20' } })
+  it.each([[429, 'RATE_LIMITED'], [503, 'TOO_MANY_STREAMS_OPEN']])('waits as long as the server asks: %i', async (status, code) => {
+    line.answer = () => new Response(JSON.stringify({ error: { code } }), { status, headers: { 'Retry-After': '20' } })
     const f = start()
     await vi.advanceTimersByTimeAsync(19_000)
     expect(line.calls).toHaveLength(1)

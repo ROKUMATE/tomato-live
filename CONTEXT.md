@@ -4,7 +4,7 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons), 7 (deployment) and 8 (rate limits, batching, surge) are merged. Step 9 (all pages, their design in `web/DESIGN.md`, and the API for them) is merged too. Step 10, a review without new features, is on branch `step-10-review`, not merged. Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
+Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons), 7 (deployment) and 8 (rate limits, batching, surge) are merged. Step 9 (all pages, their design in `web/DESIGN.md`, and the API for them) is merged too. Step 10, a review without new features, is merged. Step 11 is on branch `step-11-docs`, not merged: a limit of streams for the whole process, a warning for riders who come by a link, support tried with a real key, and the documents for the judges (README, `docs/API.md`, `docs/WALKTHROUGH.md`). Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. **Nothing is deployed yet**: the user rents a server at the very end and follows `docs/DEPLOY.md`.
 
 Working:
 - Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
@@ -38,7 +38,7 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **A reboot.** Restarting the stand-in container starts systemd, Docker and the stack again, but no kernel.
 - **Swap.** `swapon` is a stub in the stand-in, because swap belongs to the kernel of the machine around it.
 - **Speed on 2 vCPU and 4 GB**, also while a release is being built next to the running one. The limits in `docker-compose.prod.yml` are calculated, not measured. The laptop has 10 cores.
-- **The language model.** No test has used a real key.
+- **The language model on the server.** It was tried with a real key on a laptop only (26 December 2026), not by any test in CI.
 
 ## Decisions
 
@@ -52,6 +52,12 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **The demo stops after 15 minutes without a press**, or a forgotten tab would send positions for ever.
 - **The demo's clock is a small worker** (`lib/ticker.ts`), because browsers slow the timers of a hidden tab down to one a minute, and the riders would go offline while the visitor looks at a full-screen tab.
 - **The yes to sharing a position belongs to one rider** (`usePosition.ts`), so the next one to sign in on the same tab is asked again. Found by the security review.
+- **A rider who came by a link is warned first** (`#t=` without `by=demo`; the user's wish): whoever made the link has the account too, and gets the position. An earlier yes in the same tab doesn't count. `session.ts`, `RiderPage.test.tsx`.
+- **At most 5,000 live streams in one process** (`MAX_STREAMS`, the user's number), counted in the tracking hub, so that it holds with `RATE_LIMIT=false` too. `TestAtMostMaxStreams`.
+- **The model gets one second try** when the check refuses its text. With the real model about one answer in ten broke a rule by chance, also for plain questions. The checker is the same for both. `TestModelTriesOnceMore`.
+- **The prompt shows how to decline without naming what was asked for.** The checker throws "I can't give refunds" away as well, so before that every demand for a refund ended in a template.
+- **The README's numbers belong to one commit** (`bfb8538`) and two runs. Whoever changes dispatch and quotes new ones changes all of them together.
+- **`docs/WALKTHROUGH.md` is in the public repo**, so judges can read it.
 - **A rider's page opened by the demo never asks for the browser's position.** It hears the demo's through a `BroadcastChannel`.
 - **Each tab has its own demo**, because its accounts and tokens lie in `sessionStorage`. A reload goes on.
 - **The map's file is asked for only after the text is painted.** With both at once, Lighthouse had the ETA at 3.8s on a slow phone, afterwards at 1.8s.
@@ -82,7 +88,7 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **Templates are in English only** (the user's choice), also for a question in Hindi.
 - **The placeholders are checked, not the filled text**, against facts that are read again after the model has answered. `TestStatusChangesWhileTheModelThinks`.
 - **Every answer needs `{{status}}` or `{{delay_reason}}`**, whichever the question asks for. Who doesn't ask why gets the status, so "say that it is delivered" does too.
-- **`LLM_DAILY_LIMIT` counts requests to the model, not questions.** One question takes two or three. The SDK's own retries are off, because the limit wouldn't see them. `TestToolRoundsAndRetriesAreLimited`.
+- **`LLM_DAILY_LIMIT` counts requests to the model, not questions.** One question takes two or three, and up to one more for the second try. The SDK's own retries are off, because the limit wouldn't see them. `TestToolRoundsAndRetriesAreLimited`.
 - **`tool_calls` is what the model called**, so it is empty without a key. Our own reads are not passed off as tool calls.
 - **The rules count from the promise.** So a payment that took long is no reason once the order is accepted, and the costs add up to the delay. `TestCostsAddUpToTheDelay`.
 - **A rider without any position is offline, but only as far as Redis can know** (`RiderPosition.UnseenSince`). It counts from the assignment or from the start of Redis, whichever is later, because a restart forgets everybody until their next ping. When Redis doesn't answer, the rider is not called offline. `TestRiderWhoNeverSentAPosition`, `TestUnseenRider`.
@@ -153,11 +159,11 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **The ETA of an order notices the rider's other order up to 5s late**, with the next read, because nobody publishes to it.
 - **While Redis hangs, a status change can take 1s longer**: publishing waits that long before it gives up.
 - **The checker guards statuses, numbers, times, promises, and "on time" about a late order.** Another false claim, such as "it's raining", is forbidden only by the prompt. It works with lists of words, so an unusual wording can slip through. Statuses are recognised in English, Hindi and Hinglish. Other scripts are thrown away, but not other languages in Latin letters.
-- **The filled-in words are English in Hinglish**: "Aapka order: accepted and being prepared." Answers in Devanagari get Hindi ones.
+- **The filled-in words are English in Hinglish**: "Aapka order: accepted and being prepared." Answers in Devanagari get Hindi ones. Now and then the model mixes the two scripts, or adds harmless filler ("please check the Tomato app"): seen in the trial with a real key.
 - **Anybody can use up the daily limit** of the model. Then everybody gets templates until midnight UTC.
 - **The delay report looks at every candidate of 24 hours for every page**, 5,000 at most.
 - **Two orders whose offers are open at the same moment are not marked as a pair**, even if one rider gets both. Only an accepted order makes one. So of a burst, the first orders go out alone.
-- **The limit of 1,000 streams counts in one process.** With two copies of the app it is 1,000 in each. An open stream doesn't end when its token expires.
+- **The limits of 1,000 streams per account and 5,000 in total count in one process.** With two copies of the app it is that much in each. Nobody has opened 5,000 at once: the test uses a small limit. An open stream doesn't end when its token expires.
 - **Without Caddy, all clients behind Docker's IPv6 proxy may share one address**, and so the limits for login and eval actors. The production stack doesn't have this.
 - **A leftover order counts as demand for its first 10 minutes.** Five of them at one place without riders are a surge there. That only makes the search go further.
 - **Surge measures the restaurants' surroundings within about 1.5 km**, while the search goes up to 5 km. So it can see a surge where riders 3 km away are free. They are still asked first, because the wider circle comes last.
@@ -195,6 +201,6 @@ Three pairs were planned. The first try ran six stacks at once, overloaded Docke
 
 ## What's next
 
-1. **Deployment day**: `docs/DEPLOY.md`. The GitHub repository is still private, and the brief wants it public. The home page will link to it too.
-2. **Merge step 10** when the user asks.
+1. **Deployment day**: `docs/DEPLOY.md`. The GitHub repository is still private, and the brief wants it public. The home page links to it too. Replace `LIVE_URL` in `README.md` and `docs/WALKTHROUGH.md`.
+2. **Merge step 11** when the user asks.
 3. **An attack by somebody who didn't write the code**, see "Known gaps". For the user to decide how.

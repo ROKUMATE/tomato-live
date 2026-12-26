@@ -319,6 +319,7 @@ Not drawn:
 | Offline (`Offline`) | no ping got through for 60 s |
 | Loading, no position (`RiderLoading`, `RiderFailed`) | first answers pending; the browser gives no location |
 | Share your position (not drawn) | first visit. It says why, and only "Go online" makes the browser ask |
+| The same, opened with a link that isn't the demo's (not drawn) | in bold, before the reason: "This page was opened with a link. Your position will go to the account of whoever made it. Go online only if you trust them." An earlier "Go online" in this tab doesn't count. A link of the demo never uses the browser's position |
 | An offer that goes with the order they have (not drawn) | `batched_with` on the offer: one more line |
 | Two pickups (not drawn) | two own orders READY |
 | Positions don't arrive (not drawn) | `LOCATION_STORE_UNAVAILABLE`: the fault is ours, not the phone's. With an order the trip stays, and only the line on top says so |

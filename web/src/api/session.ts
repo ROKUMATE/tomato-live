@@ -14,6 +14,7 @@ export function token(): string | null {
 export function signIn(value: string): void {
   kept = value
   setPlayed(false)
+  setLinked(false)
   try {
     sessionStorage.setItem(KEY, value)
   } catch {
@@ -24,6 +25,7 @@ export function signIn(value: string): void {
 export function signOut(): void {
   kept = null
   setPlayed(false)
+  setLinked(false)
   try {
     sessionStorage.removeItem(KEY)
   } catch {
@@ -64,6 +66,32 @@ function setPlayed(yes: boolean): void {
   }
 }
 
+// Signed in by somebody's link, not by a password and not by the demo. Whoever made the
+// link has that account too, so the rider's page says so before it asks for a position.
+const LINKED = 'tomato.linked'
+let linked = false // when the browser blocks storage
+
+export function isLinked(): boolean {
+  try {
+    return linked || sessionStorage.getItem(LINKED) !== null
+  } catch {
+    return linked
+  }
+}
+
+function setLinked(yes: boolean): void {
+  linked = yes
+  try {
+    if (yes) sessionStorage.setItem(LINKED, '1')
+    else sessionStorage.removeItem(LINKED)
+  } catch {
+    // It is known until the page is reloaded, and so is the token.
+  }
+}
+
+/** Which rider said yes to sharing their position in this tab: see usePosition. */
+export const SHARING = 'tomato.sharing'
+
 /** The address of a page for somebody. The fragment stays in the browser. */
 export const pageFor = (path: string, value: string, played = false): string => `${path}#t=${value}${played ? '&by=demo' : ''}`
 
@@ -79,5 +107,15 @@ export function takeTokenFromAddress(): boolean {
   if (value === '') return false
   signIn(value)
   setPlayed(fragment.get('by') === 'demo')
+  // When the browser blocks storage, a page of the demo asks for a position as well.
+  const link = !isPlayed()
+  setLinked(link)
+  if (link) {
+    try {
+      sessionStorage.removeItem(SHARING) // that yes was not given to whoever made this link
+    } catch {
+      // Then nothing remembers it.
+    }
+  }
   return true
 }

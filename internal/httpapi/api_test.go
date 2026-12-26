@@ -71,6 +71,7 @@ type options struct {
 	support      support.Config             // templates only when empty
 	limits       *ratelimit.Config          // no limits when nil
 	surgeOff     bool
+	maxStreams   int             // over all accounts, 5000 when 0
 	pages        fs.FS           // none when nil
 	tracer       pgx.QueryTracer // sees every query of the app
 }
@@ -111,7 +112,7 @@ func newAPIWith(t *testing.T, o options) *api {
 		Workers: 8, OfferTTL: cmp.Or(o.offerTTL, 30*time.Second), Radius: 5000, MaxRadius: 8000, Batching: true,
 		Surge: meter, SurgeRadius: 12_000,
 	})
-	hub := track.NewHub(pool, store, clock.System)
+	hub := track.NewHub(pool, store, clock.System, cmp.Or(o.maxStreams, 5000))
 	a := &api{pool: pool, rdb: rdb, store: store, hub: hub, meter: meter, dispatcher: dispatcher, auth: accounts, tokens: tokens}
 	a.server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.router.ServeHTTP(w, r)
