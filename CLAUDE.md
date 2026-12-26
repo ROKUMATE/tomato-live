@@ -37,7 +37,7 @@ Set `TEST_DATABASE_URL` and `TEST_REDIS_URL` together to run the tests without D
 The laptop overheats at full load, so the heavy checks run on GitHub.
 
 - Here, run only the tests of what changed: `go test -race ./changed/package -run Name`, `make web-test`, or one Playwright file (`make web-e2e ARGS=home.spec.ts`). Also `make lint`.
-- Never here, unless the user asks: `make test`, `make race`, `make contract`, `make sim`, `make prod`, `test/deploy/run.sh`, or all of `make web-e2e`. CI runs them (`.github/workflows/ci.yml`). The race suite 20 times and the big simulation are in `heavy.yml`, started by hand: `gh workflow run heavy.yml --ref BRANCH`.
+- Never here, unless the user asks: `make test`, `make race`, `make contract`, `make sim`, `make prod`, `test/deploy/run.sh`, or all of `make web-e2e`. CI runs them (`.github/workflows/ci.yml`). The race suite 20 times and the big simulation are in `heavy.yml`, started by hand: `gh workflow run heavy.yml --ref BRANCH`. `browsers.yml` has the pages' tests in Firefox and WebKit, also by hand.
 - One heavy command at a time. Run `make down` when the server isn't needed.
 - Collect fixes and push once, not after each fix.
 
