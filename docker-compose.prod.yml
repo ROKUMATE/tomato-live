@@ -25,10 +25,11 @@ services:
     image: caddy:2.11-alpine
     environment:
       SITE_HOST: ${SITE_HOST:?set it to the public hostname}
+    # On all addresses. Only CI sets PUBLISH_ON, see scripts/ci-ports.sh.
     ports:
-      - "80:80"
-      - "443:443"
-      - "443:443/udp" # HTTP/3
+      - "${PUBLISH_ON:-}80:80"
+      - "${PUBLISH_ON:-}443:443"
+      - "${PUBLISH_ON:-}443:443/udp" # HTTP/3
     volumes:
       - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data # the certificates: Let's Encrypt limits how many we get

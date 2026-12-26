@@ -107,6 +107,7 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
         with: {go-version-file: go.mod}
+      - run: scripts/ci-ports.sh >>"$GITHUB_ENV"
       - run: make prod
       - name: Only Caddy publishes ports
         run: |
@@ -118,4 +119,4 @@ jobs:
           curl -fsS --cacert bin/caddy-root.crt https://localhost/healthz | grep "$GITHUB_SHA"
           SSL_CERT_FILE=$PWD/bin/caddy-root.crt make contract BASE_URL=https://localhost
       - if: failure()
-        run: docker ps -a; for c in $(docker ps -aq); do docker logs "$c" 2>&1 | tail -100; done
+        run: sudo ss -ltunp; docker ps -a; for c in $(docker ps -aq); do docker logs "$c" 2>&1 | tail -100; done
