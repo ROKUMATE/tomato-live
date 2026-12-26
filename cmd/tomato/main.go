@@ -105,7 +105,7 @@ func serve(ctx context.Context) error {
 		Surge: meter, SurgeRadius: cfg.DispatchSurgeRadius,
 	})
 	background.Go(func() { dispatcher.Run(ctx) })
-	hub := track.NewHub(pool, locations, clock.System)
+	hub := track.NewHub(pool, locations, clock.System, cfg.MaxStreams)
 	background.Go(func() { hub.Run(ctx) })
 
 	// Listen first: the mock payment provider needs our own address.

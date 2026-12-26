@@ -64,6 +64,9 @@ type Config struct {
 	// Batching lets one rider fetch two orders of a restaurant whose customers are
 	// close to each other.
 	Batching bool
+	// MaxStreams is how many live streams may be open at once in this process, over
+	// all accounts. It holds without RateLimit too.
+	MaxStreams int
 	// RateLimit holds back callers who send too much.
 	RateLimit bool
 	// TrustedProxy says that every request comes through a proxy of ours, which adds
@@ -105,6 +108,7 @@ func Load(getenv func(string) string) (Config, error) {
 
 		Batching:     r.boolean("BATCHING", true),
 		Surge:        r.boolean("SURGE", true),
+		MaxStreams:   r.integer("MAX_STREAMS", 5000, 1, 1_000_000),
 		RateLimit:    r.boolean("RATE_LIMIT", true),
 		TrustedProxy: r.boolean("TRUSTED_PROXY", false),
 

@@ -54,7 +54,7 @@ func newFixture(t *testing.T) *fixture {
 		return f.now
 	}
 	f.store = riders.NewStore(testkit.Redis(t), testkit.RedisPrefix(), clock, time.Minute)
-	f.hub = NewHub(f.pool, f.store, clock)
+	f.hub = NewHub(f.pool, f.store, clock, 5000)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { f.hub.Run(ctx); close(done) }()
@@ -123,9 +123,9 @@ type follower struct {
 
 func (f *fixture) join(order uuid.UUID) *follower {
 	f.t.Helper()
-	c, leave, ok := f.hub.join(order)
-	if !ok {
-		f.t.Fatal("the hub is closed")
+	c, leave, err := f.hub.join(order)
+	if err != nil {
+		f.t.Fatal(err)
 	}
 	f.t.Cleanup(leave)
 	return &follower{client: c, t: f.t}
@@ -374,7 +374,7 @@ func TestSubscriptionThatFailsIsRepeated(t *testing.T) {
 	rdb := goredis.NewClient(&opts)
 	t.Cleanup(func() { _ = rdb.Close() })
 	f.store = riders.NewStore(rdb, testkit.RedisPrefix(), f.hub.now, time.Minute)
-	f.hub = NewHub(f.pool, f.store, f.hub.now)
+	f.hub = NewHub(f.pool, f.store, f.hub.now, 5000)
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	go func() { f.hub.Run(ctx); close(done) }()
@@ -432,7 +432,7 @@ func TestUnseenRider(t *testing.T) {
 	}
 	dead := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
 	defer func() { _ = dead.Close() }()
-	unreachable := NewHub(f.pool, riders.NewStore(dead, "", time.Now, time.Minute), time.Now)
+	unreachable := NewHub(f.pool, riders.NewStore(dead, "", time.Now, time.Minute), time.Now, 5000)
 	unseen := func(h *Hub) *time.Time {
 		t.Helper()
 		live, err := h.Live(ctx, order)

@@ -28,7 +28,7 @@ func TestLoadDefaults(t *testing.T) {
 	if c.HTTPAddr != ":8080" || c.LogLevel != slog.LevelInfo || c.ShutdownTimeout != 15*time.Second {
 		t.Errorf("unexpected defaults: %+v", c)
 	}
-	if c.DBMaxConns != 30 || c.EvalMode || c.MockPayments || !c.AutoAcceptOnPayment {
+	if c.DBMaxConns != 30 || c.MaxStreams != 5000 || c.EvalMode || c.MockPayments || !c.AutoAcceptOnPayment {
 		t.Errorf("unexpected defaults: %+v", c)
 	}
 }
@@ -101,6 +101,8 @@ func TestLoadRejectsBadValues(t *testing.T) {
 		{"redis without scheme", map[string]string{"REDIS_URL": "localhost:6379"}, "REDIS_URL must be a URL"},
 		{"log level", map[string]string{"LOG_LEVEL": "loud"}, "LOG_LEVEL must be"},
 		{"pool size", map[string]string{"DB_MAX_CONNS": "0"}, "DB_MAX_CONNS must be"},
+		{"no streams", map[string]string{"MAX_STREAMS": "0"}, "MAX_STREAMS must be"},
+		{"streams", map[string]string{"MAX_STREAMS": "many"}, "MAX_STREAMS must be"},
 		{"eval mode", map[string]string{"EVAL_MODE": "maybe"}, "EVAL_MODE must be"},
 		{"mock payments", map[string]string{"MOCK_PAYMENTS": "maybe"}, "MOCK_PAYMENTS must be"},
 		{"rate limit", map[string]string{"RATE_LIMIT": "maybe"}, "RATE_LIMIT must be"},

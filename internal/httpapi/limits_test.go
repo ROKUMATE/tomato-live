@@ -291,3 +291,58 @@ func TestAtMost1000Streams(t *testing.T) {
 		}
 	}
 }
+
+func TestAtMostMaxStreams(t *testing.T) {
+	t.Parallel()
+	for name, limits := range map[string]*ratelimit.Config{"with rate limits": {}, "without": nil} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			a := newAPIWith(t, options{maxStreams: 3, limits: limits})
+			base, _ := a.serve(t)
+			c := a.city(t, 0, 1, 2)
+			first := a.newOrder(t, c.Customers[0], c.Restaurants[0].ID)
+			other := a.newOrder(t, c.Customers[1], c.Restaurants[0].ID)
+			client := &http.Client{Transport: &http.Transport{}}
+			streams := []*stream{
+				follow(t, client, base, first.ID, c.Customers[0].Token),
+				follow(t, client, base, first.ID, c.Customers[0].Token),
+				follow(t, client, base, other.ID, c.Customers[1].Token),
+			}
+			if t.Failed() {
+				t.FailNow()
+			}
+			for _, s := range streams {
+				s.nextOf("snapshot")
+			}
+			try := func(order uuid.UUID, token string) *httptest.ResponseRecorder {
+				return a.do(t, "GET", "/api/orders/"+order.String()+"/track", "", token)
+			}
+			for order, token := range map[uuid.UUID]string{first.ID: c.Customers[0].Token, other.ID: c.Customers[1].Token} {
+				rec := try(order, token)
+				assertError(t, rec, http.StatusServiceUnavailable, "TOO_MANY_STREAMS_OPEN")
+				if header(t, rec, "Retry-After") != 10 {
+					t.Errorf("wrong headers: %v", rec.Header())
+				}
+			}
+			// Who may not follow the order hears that, not that the server is full.
+			assertError(t, try(first.ID, c.Customers[1].Token), http.StatusForbidden, "NOT_YOURS")
+
+			a.pay(t, "evt_"+first.ID.String(), first, http.StatusOK) // those who are in notice nothing
+			streams[0].nextOf("status")
+			streams[1].nextOf("status")
+
+			streams[2].leave()
+			for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+				// The recorder has no deadlines to set, so a stream that may start is a 500 here.
+				if try(other.ID, c.Customers[1].Token).Code != http.StatusServiceUnavailable {
+					break
+				}
+				if time.Now().After(deadline) {
+					t.Fatal("a closed stream still counts")
+				}
+			}
+			follow(t, client, base, other.ID, c.Customers[1].Token).nextOf("snapshot")
+			assertError(t, try(first.ID, c.Customers[0].Token), http.StatusServiceUnavailable, "TOO_MANY_STREAMS_OPEN")
+		})
+	}
+}
