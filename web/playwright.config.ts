@@ -14,7 +14,7 @@ export default defineConfig({
   // Outside CI too: more browsers at once overheat a laptop.
   workers: 2,
   reporter: process.env['CI'] ? [['list'], ['html', { open: 'never' }]] : 'list',
-  // Chromium, unless BROWSER says otherwise: heavy.yml tries the others.
+  // Chromium, unless BROWSER says otherwise: browsers.yml tries the others.
   projects: [{ name: BROWSER, use: { ...devices[{ chromium: 'Desktop Chrome', firefox: 'Desktop Firefox', webkit: 'Desktop Safari' }[BROWSER]] } }],
   use: {
     baseURL: process.env['BASE_URL'] ?? 'http://localhost:8080',

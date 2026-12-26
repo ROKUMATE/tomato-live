@@ -418,7 +418,7 @@ Each picture was put next to its artboard, at its drawn size.
 
 ## How it was checked
 
-What is built: `web/e2e` opens every state at 360, 390, 768, 1024, 1440 and 1920 px, looks for sideways scrolling, and runs axe at 390 and 1440 px. `keyboard.spec.ts` uses rider, board, ops and demo without a mouse, and `demo.spec.ts` plays the demo on a real server. `make web-e2e` does it all, in Chromium. `heavy.yml` runs the same in Firefox and WebKit.
+What is built: `web/e2e` opens every state at 360, 390, 768, 1024, 1440 and 1920 px, looks for sideways scrolling, and runs axe at 390 and 1440 px. `keyboard.spec.ts` uses rider, board, ops and demo without a mouse, and `demo.spec.ts` plays the demo on a real server. `make web-e2e` does it all, in Chromium. `browsers.yml`, started by hand, runs the same in Firefox and WebKit.
 
 Ops with 500 riders who all move, on an Apple M5 at 1440 px and double density: 62.5 frames a second over 20 s, half of the time with somebody dragging the map; 99% of the frames took 18 ms or less, the longest 30 ms. `FPS=1 TILES=live make web-e2e ARGS=fps.spec.ts` measures it.
 

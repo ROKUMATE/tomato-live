@@ -1,0 +1,32 @@
+# All of the pages' tests in the engines of Firefox and Safari. ci.yml has Chromium.
+# Started by hand:
+#   gh workflow run browsers.yml --ref BRANCH
+# Firefox fails 9 of the 102 here: the machine gives it no WebGL, so 8 tests find no
+# map, and 1 waits for a question about the position that stays open.
+name: Browsers
+
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  browsers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [firefox, webkit]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with: {node-version: 26, cache: npm, cache-dependency-path: web/package-lock.json}
+      - run: cd web && npm ci && npx playwright install --with-deps ${{ matrix.browser }}
+      - run: make dev
+      - run: cd web && BASE_URL=http://localhost:8080 BROWSER=${{ matrix.browser }} npm run e2e
+      - if: failure()
+        run: docker compose logs --tail 500
+      - if: failure()
+        uses: actions/upload-artifact@v7
+        with: {name: 'playwright-report-${{ matrix.browser }}', path: web/playwright-report}

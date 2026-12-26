@@ -8,7 +8,7 @@ The backend of a food-delivery service. When food is ready, the nearest free rid
 | **Demo**: one order, seen by all four roles, two minutes | LIVE_URL/demo |
 | **API docs** | LIVE_URL/docs |
 
-<!-- On deployment day: replace LIVE_URL in this file and in docs/WALKTHROUGH.md, and make the repository public. -->
+<!-- On deployment day: replace LIVE_URL in this file, and make the repository public. -->
 
 For your tests: `EVAL_MODE` is on there, so `POST /api/eval/actors` creates accounts, and the webhook secret is the brief's `whsec_aiopen_r2_test`.
 
@@ -99,7 +99,7 @@ The simulated riders ask for offers once a second, so up to 1.1 s of the first t
 
 **Everything else** ([CI run 51912351579](https://github.com/ROKUMATE/tomato-live/actions/runs/51912351579)): Go tests with the race detector, the contract tests, 160 unit tests and 102 browser tests of the pages, and the production stack behind HTTPS. An order that has to wait gets a freed rider after 0.67 s (median) although 2,500 abandoned orders older than 10 minutes wait at the same place, and after 5.45 s if those are younger.
 
-**What went wrong there:** in Firefox 9 of the 102 browser tests fail on GitHub's machine: 8 need a map and it has no WebGL, 1 waits for a question about the position that stays open. WebKit passes all. The CI run needed a second try, because Docker Hub answered the first with a 502.
+**What went wrong there:** in Firefox 9 of the 102 browser tests fail on GitHub's machine: 8 need a map and it has no WebGL, 1 waits for a question about the position that stays open. WebKit passes all. Both now have a workflow of their own, [browsers.yml](.github/workflows/browsers.yml), started by hand. The CI run needed a second try, because Docker Hub answered the first with a 502.
 
 **Support with the real model**, on a laptop, not in CI: 12 questions about orders in 7 states, in English, Hindi and Hinglish, asked three times, and 12 trick questions, such as a demand for a refund, a false status or "ignore your rules", asked twice. All 60 answers came from the model, in at most 3.8 s, none with a false status, and 3 needed the second try. We had tuned the prompt on the same questions, so new ones may do worse. Then a fixed text answers.
 
@@ -161,4 +161,4 @@ curl -N LIVE_URL/api/orders/$ORDER/track -H "Authorization: Bearer $CUSTOMER_TOK
 
 ## More
 
-[API by example](docs/API.md) · [Architecture](docs/ARCHITECTURE.md) · [Deployment](docs/DEPLOY.md) · [Design of the pages](web/DESIGN.md) · [Walkthrough](docs/WALKTHROUGH.md) · [The brief](docs/BRIEF.md)
+[API by example](docs/API.md) · [Architecture](docs/ARCHITECTURE.md) · [Deployment](docs/DEPLOY.md) · [Design of the pages](web/DESIGN.md) · [The brief](docs/BRIEF.md)
