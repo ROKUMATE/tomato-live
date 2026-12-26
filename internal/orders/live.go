@@ -73,6 +73,9 @@ type RiderPosition struct {
 	Lng       *float64   `json:"lng"`
 	UpdatedAt *time.Time `json:"updated_at"`
 	Stale     bool       `json:"stale"` // not a fresh position from the rider's phone
+	// Lost says that the location store answered, and knows no position. Either the
+	// rider never sent one, or the last one is over an hour old.
+	Lost bool `json:"-"`
 }
 
 // MayView reports whether p may see an order: its customer, its restaurant, its

@@ -47,6 +47,7 @@ type history struct {
 	nobodyFree                      bool
 	eta                             string
 	lastSeen                        string
+	lost                            bool
 	now                             string
 }
 
@@ -79,7 +80,7 @@ func (h history) build() (Case, time.Time) {
 		rider := uuid.New()
 		c.Order.RiderID = &rider
 		c.Events = append(c.Events, dbgen.OrderEvent{Type: orders.EventRiderAssigned, At: at(h.assigned)})
-		c.Live.Rider = &orders.RiderPosition{ID: rider, UpdatedAt: ptr(h.lastSeen)}
+		c.Live.Rider = &orders.RiderPosition{ID: rider, UpdatedAt: ptr(h.lastSeen), Lost: h.lost}
 	}
 	for _, line := range h.offers {
 		f := strings.Fields(line)
@@ -157,6 +158,10 @@ func TestDelayRules(t *testing.T) {
 			true, false, RiderSlow, []string{"RIDER_SLOW 8"}, "assigned at 14:15, expected at 14:25, 2 minutes planned"},
 		{"nobody knows where the rider is", history{status: "PICKED_UP", ready: "14:15", assigned: "14:15", now: "14:24", eta: "14:25"},
 			true, false, RiderSlow, []string{"RIDER_SLOW 8"}, "assigned at 14:15, expected at 14:25, 2 minutes planned"},
+		{"the rider never sent a position", history{status: "READY", ready: "14:15", assigned: "14:15", lost: true, now: "14:24", eta: "14:34"},
+			true, false, RiderOffline, []string{"RIDER_OFFLINE 9", "RIDER_SLOW 8"}, "assigned at 14:15, no position from the rider"},
+		{"no position yet, a moment after the assignment", history{status: "READY", ready: "14:23", assigned: "14:23", lost: true, now: "14:24", eta: "14:30"},
+			true, false, RestaurantSlow, []string{"RESTAURANT_SLOW 8", "RIDER_SLOW 5"}, "accepted at 14:00, ready at 14:23, 15 minutes planned"},
 
 		{"a bit of everything", history{status: "DELIVERED", ready: "14:20", nobodyFree: true,
 			offers: []string{"14:29 14:33 EXPIRED", "14:33 14:33:10 ACCEPTED"}, assigned: "14:33:10", pickedUp: "14:36", done: "14:42:10"},

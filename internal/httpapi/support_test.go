@@ -510,15 +510,44 @@ func (a *api) delayed(t *testing.T, reason string, customer, kitchen actor) uuid
 		a.exec(t, offer+`'ACCEPTED', 100, `+ago+`75), `+ago+`75), `+ago+`75))`, id, rider)
 		set(`rider_id = $2, status = 'PICKED_UP', picked_up_at = `+ago+`70)`, rider)
 	}
-	if reason == "RIDER_OFFLINE" {
-		// They fell silent long ago, and are back in Redis only as that.
-		ctx, key := t.Context(), scan[string](t, a, `SELECT $1::text`, a.store.LocationChannel(rider))
-		if err := a.rdb.HSet(ctx, strings.TrimSuffix(key, ":loc"),
-			"lat", 12.97, "lng", 77.59, "ts", time.Now().Add(-74*time.Minute).UnixMilli(), "v", 5.5).Err(); err != nil {
+	if reason == "RIDER_OFFLINE" || reason == "RIDER_SLOW" {
+		seen := time.Now()
+		if reason == "RIDER_OFFLINE" {
+			seen = seen.Add(-74 * time.Minute) // silent since long ago
+		}
+		if err := a.rdb.HSet(t.Context(), a.riderKey(rider), "lat", 12.97, "lng", 77.59, "ts", seen.UnixMilli(), "v", 5.5).Err(); err != nil {
 			t.Fatal(err)
 		}
 	}
 	return id
+}
+
+// riderKey is where Redis has the last position of a rider.
+func (a *api) riderKey(rider uuid.UUID) string {
+	return strings.TrimSuffix(a.store.LocationChannel(rider), ":loc")
+}
+
+// A rider whose phone never sent anything is not slow. Nobody knows how they do.
+func TestRiderWhoNeverSentAPosition(t *testing.T) {
+	t.Parallel()
+	a := newAPI(t)
+	c := a.city(t, 0, 1, 1)
+	id := a.delayed(t, "RIDER_SLOW", c.Customers[0], c.Restaurants[0])
+	if got := a.ask(t, c.Customers[0].Token, whyLate, id); *got.Facts.DelayReason != "RIDER_SLOW" {
+		t.Fatalf("a rider who sends positions is %s", *got.Facts.DelayReason)
+	}
+	if err := a.rdb.Del(t.Context(), a.riderKey(scan[uuid.UUID](t, a, `SELECT rider_id FROM orders WHERE id = $1`, id))).Err(); err != nil {
+		t.Fatal(err)
+	}
+	got := a.ask(t, c.Customers[0].Token, whyLate, id)
+	a.wantAnswer(t, got, "template", id, delayWords["RIDER_OFFLINE"])
+	if *got.Facts.DelayReason != "RIDER_OFFLINE" {
+		t.Errorf("the reason is %s", *got.Facts.DelayReason)
+	}
+	ops := decode[delays](t, a.do(t, "GET", "/api/ops/delays", "", a.token(t, uuid.New(), auth.Admin)), http.StatusOK)
+	if len(ops.Orders) != 1 || !strings.HasSuffix(ops.Orders[0].Reasons[len(ops.Orders[0].Reasons)-1].Evidence, "no position from the rider") {
+		t.Errorf("ops see %+v", ops.Orders)
+	}
 }
 
 var delayWords = map[string]string{

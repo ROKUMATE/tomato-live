@@ -420,6 +420,39 @@ func TestSeededRider(t *testing.T) {
 	}
 }
 
+// Only a store that answers can say that a rider never sent a position.
+func TestLostRider(t *testing.T) {
+	t.Parallel()
+	f := newFixture(t)
+	rider := f.rider()
+	ctx := t.Context()
+	order, err := dbgen.New(f.pool).GetOrder(ctx, f.order("READY", &rider))
+	if err != nil {
+		t.Fatal(err)
+	}
+	dead := goredis.NewClient(&goredis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
+	defer func() { _ = dead.Close() }()
+	unreachable := NewHub(f.pool, riders.NewStore(dead, "", time.Now, time.Minute), time.Now)
+	lost := func(h *Hub) bool {
+		t.Helper()
+		live, err := h.Live(ctx, order)
+		if err != nil || live.Rider == nil {
+			t.Fatalf("got %+v, %v", live, err)
+		}
+		return live.Rider.Lost
+	}
+	if !lost(f.hub) {
+		t.Error("a rider who never sent a position is not lost")
+	}
+	if lost(unreachable) {
+		t.Error("without Redis nobody knows whether the rider is lost")
+	}
+	f.ping(rider, north(0))
+	if lost(f.hub) {
+		t.Error("a rider who sent a position is lost")
+	}
+}
+
 // The second order waits for the first one. The first one doesn't notice.
 func TestTwoOrdersOnOneRider(t *testing.T) {
 	t.Parallel()
