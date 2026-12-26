@@ -106,10 +106,11 @@ export function takeTokenFromAddress(): boolean {
   history.replaceState(history.state, '', location.pathname + location.search)
   if (value === '') return false
   signIn(value)
-  const byDemo = fragment.get('by') === 'demo'
-  setPlayed(byDemo)
-  setLinked(!byDemo)
-  if (!byDemo) {
+  setPlayed(fragment.get('by') === 'demo')
+  // When the browser blocks storage, a page of the demo asks for a position as well.
+  const link = !isPlayed()
+  setLinked(link)
+  if (link) {
     try {
       sessionStorage.removeItem(SHARING) // that yes was not given to whoever made this link
     } catch {

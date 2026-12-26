@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { isLinked, isPlayed, pageFor, signIn, signOut, takeTokenFromAddress, token, whoIs } from '../api/session'
 import { pageOf, returnPath } from './router'
 
@@ -68,6 +68,16 @@ describe('a link that is not the demo\'s', () => {
     expect([isLinked(), isPlayed()]).toEqual([true, false])
     openLink(pageFor('/rider', 'a.b.c', true))
     expect([isLinked(), isPlayed()]).toEqual([false, true])
+  })
+  it('is what the demo\'s counts as when the browser blocks storage', () => {
+    const blocked = () => { throw new DOMException('blocked', 'SecurityError') }
+    const spies = (['getItem', 'setItem', 'removeItem'] as const).map((name) => vi.spyOn(Storage.prototype, name).mockImplementation(blocked))
+    try {
+      openLink(pageFor('/rider', 'a.b.c', true))
+      expect([isLinked(), isPlayed()]).toEqual([true, false])
+    } finally {
+      spies.forEach((spy) => { spy.mockRestore() })
+    }
   })
 })
 
