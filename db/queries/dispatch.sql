@@ -27,9 +27,15 @@ UPDATE dispatch_jobs SET run_at = clock_timestamp(), waiting = false WHERE order
 
 -- RetryJob tries again on the next whole second. Every waiting order then comes
 -- due at the same moment, so that LeaseJob can take the longest-waiting one first.
--- Only this puts an order behind the new ones.
+-- An order that has been READY for over 10 minutes comes only every 10 seconds, on
+-- the second that its id picks: thousands of them, left over from old test runs,
+-- would keep the workers from the others. Only this puts an order behind the new ones.
 -- name: RetryJob :exec
-UPDATE dispatch_jobs SET run_at = date_trunc('second', clock_timestamp()) + interval '1 second', waiting = true
+UPDATE dispatch_jobs SET waiting = true, run_at = tried.second + interval '1 second' * CASE
+    WHEN ready_at > tried.second - interval '10 minutes' THEN 1
+    ELSE 1 + (get_byte(uuid_send(order_id), 15) % 10 + 9 - extract(epoch FROM tried.second)::bigint % 10) % 10
+END
+FROM (SELECT date_trunc('second', clock_timestamp()) AS second) tried
 WHERE order_id = @order_id;
 
 -- WaitForOffer sleeps the job until the order's pending offer runs out. It
