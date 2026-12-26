@@ -141,7 +141,7 @@ func (m *model) ask(ctx context.Context, s *Service, caller auth.Principal, id u
 		if reply.StopReason != anthropic.StopReasonToolUse {
 			return "", called, fmt.Errorf("%w: %s", errStopped, reply.StopReason)
 		}
-		if round == maxToolRounds {
+		if round >= maxToolRounds { // the second try may start after the last round
 			return "", called, errToolRounds
 		}
 		var results []anthropic.ContentBlockParamUnion

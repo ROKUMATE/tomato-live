@@ -424,6 +424,18 @@ func TestToolRoundsAndRetriesAreLimited(t *testing.T) {
 	if n := len(endless.seen()); n != 5 || len(got.ToolCalls) != 4 {
 		t.Errorf("got %d requests and %d tool calls, want 4 rounds of tools and one more request", n, len(got.ToolCalls))
 	}
+	// A text that is refused after the last round doesn't open the way to more rounds.
+	again := newFakeModel(t, func(n int, _ modelRequest) any {
+		if n == 4 {
+			return "It has been delivered."
+		}
+		return toolUse{"get_order", `{}`}
+	})
+	a, customer, order = supported(t, again.config(), "PICKED_UP")
+	got = a.ask(t, customer.Token, whereIs, order)
+	if n := len(again.seen()); n != 6 || len(got.ToolCalls) != 4 {
+		t.Errorf("got %d requests and %d tool calls, want 4 rounds of tools, a refused text and one more request", n, len(got.ToolCalls))
+	}
 	broken := newFakeModel(t, nil)
 	broken.status = 500
 	a, customer, order = supported(t, broken.config(), "PICKED_UP")
