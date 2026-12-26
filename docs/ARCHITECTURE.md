@@ -80,7 +80,7 @@ test/deploy               a container that stands in for the server, to try the 
 web/                      frontend, built into the binary with go:embed. src/ is the code, e2e/ the browser tests, dist/ the build (not in git)
 test/contract             black-box tests against BASE_URL
 test/race                 dispatch race tests
-docs/                     BRIEF.md, ARCHITECTURE.md
+docs/                     BRIEF.md, ARCHITECTURE.md, API.md (by example), DEPLOY.md, WALKTHROUGH.md
 CONTEXT.md                living state, decisions, what's next
 ```
 
@@ -409,6 +409,8 @@ A client that hangs up gets no answer, and its request is a 499 in the logs, not
 Also: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/riders/:id/offers/:offerId/decline`, `GET /api/orders` (role-scoped list), `GET /api/restaurants`, `GET /api/ops/surge`, `GET /api/ops/riders`, `GET /healthz`, `GET /readyz`.
 
 ## 13. Walkthrough answers
+
+The long version, with a demo script and more questions, is in [WALKTHROUGH.md](WALKTHROUGH.md).
 
 **How do you prevent double assignment?** Three layers. The order row lock serialises everything about one order. A partial unique index allows one live-or-accepted offer per order, so the database refuses a second one even if the code is wrong. And a rider's slot is reserved by a conditional update when the offer is made, backed by a CHECK constraint.
 

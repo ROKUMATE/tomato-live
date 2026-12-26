@@ -1,147 +1,163 @@
 # Tomato Live
 
-Backend that assigns food orders to the nearest free rider and streams the delivery live. Go, PostgreSQL 16, Redis 7.
+The backend of a food-delivery service. When food is ready, the nearest free rider gets the order within seconds, no order ever goes to two riders, and the customer watches the rider come, with an ETA. It is one Go program with PostgreSQL and Redis. Pages for customers, restaurants, riders and ops are built into it.
 
-Everything that the brief requires works: accounts, orders, payments, rider locations, dispatch, live tracking and support. So do three [bonus features](#bonus-features): rate limits, batching and surge. There are pages for customers, riders, restaurants and ops, and `/demo` shows all four next to each other, following one order. See [CONTEXT.md](CONTEXT.md).
+| | |
+|---|---|
+| **Live** | LIVE_URL |
+| **Demo**: one order, seen by all four roles, two minutes | LIVE_URL/demo |
+| **API docs** | LIVE_URL/docs |
+
+<!-- On deployment day: replace LIVE_URL in this file and in docs/WALKTHROUGH.md. -->
+
+![The demo: customer, restaurant, rider and ops next to each other](web/screenshots/demo-on-the-way-1440.webp)
+
+<p>
+  <img src="web/screenshots/tracking-on-time-390.webp" alt="A customer follows the rider" width="240">
+  <img src="web/screenshots/ops-busy-1440.webp" alt="Ops: late orders and riders on the map" width="560">
+</p>
+
+## How it works
+
+```mermaid
+flowchart LR
+  C[Customer] & K[Restaurant] & R[Rider] & O[Ops] -->|REST| H
+  H -->|live stream, SSE| C
+  P[Payment provider] -->|signed webhook| H
+
+  subgraph app [One Go binary]
+    H[HTTP API<br>JWT, roles, rate limits]
+    T[Tracking hub<br>one feed per followed order]
+    W[8 dispatch workers]
+    S[Support<br>tools and checker]
+    H --- T
+    H --- S
+  end
+
+  H -->|orders, payments,<br>READY + job in one transaction| PG[(PostgreSQL 16<br>orders, offers, rider load,<br>dispatch_jobs, events)]
+  PG -->|lease a job, SKIP LOCKED| W
+  W -->|reserve a slot, make the offer| PG
+  H -->|pings, one Lua script| RE[(Redis 7<br>positions, limits, pub/sub)]
+  RE -->|nearest riders| W
+  RE -->|positions, order changed| T
+  PG -->|the order's state| T
+  S -.->|only with a key| L[Claude Haiku]
+```
+
+An HTTP request never dispatches. It moves the order to READY and writes a job in the same transaction, and a worker does the rest. Postgres holds everything that must not be lost. Redis holds what the next ping brings back. The whole design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+
+## What the brief asks for
+
+| | How it works | Code | Test |
+|---|---|---|---|
+| **M1** Auth, roles | JWT for 24 hours, four roles, one error format on every route | [auth](internal/auth/middleware.go), [respond](internal/httpapi/respond/respond.go) | [`TestProtectedRoutes`](internal/httpapi/api_test.go), [`TestErrorsOutsideHandlersUseTheEnvelope`](internal/httpapi/api_test.go) |
+| **M2** Orders | One function changes a status, with the order locked. A unique key per customer stops duplicates | [transition.go](internal/orders/transition.go), [create.go](internal/orders/create.go) | [`TestEveryTransition`](internal/httpapi/orders_test.go), [`TestParallelCreatesWithOneKeyMakeOneOrder`](internal/httpapi/orders_test.go) |
+| **M3** Locations | A ping is one Lua script in Redis and never touches Postgres. 60 s of silence is offline | [ping.lua](internal/riders/ping.lua), [store.go](internal/riders/store.go) | [`TestPingNeverTouchesPostgres`](internal/httpapi/riders_test.go), [`TestSilentRidersAreOfflineWithoutTheSweeper`](internal/riders/store_test.go) |
+| **M4** Dispatch | A queue in Postgres. The rider's slot is reserved when the offer is made, for 30 s, then the next rider gets it | [steps.go](internal/dispatch/steps.go), [dispatch.sql](db/queries/dispatch.sql) | [`TestEverybodyAtOnce`](test/race/race_test.go), [`TestNearestFirstThenTheNext`](test/race/race_test.go) |
+| **M5** Tracking | Server-sent events with status, position and ETA. Every event holds the whole state | [hub.go](internal/track/hub.go), [eta](internal/track/eta/eta.go) | [`TestFollowAnOrderFromPlacedToDelivered`](internal/httpapi/track_test.go), [`Test500ClientsOn100Orders`](internal/httpapi/track_test.go) |
+| **M6** Payments | HMAC over the raw body, 5 minutes of tolerance. The event's id is a primary key, written together with its effect | [signature.go](internal/payments/signature.go), [webhook.go](internal/payments/webhook.go) | [`TestWebhookRejects`](internal/httpapi/payments_test.go), [`TestSameEventInParallelCountsOnce`](internal/httpapi/payments_test.go) |
+| **M7** Support | A language model calls tools and words the answer. Our code fills in the status, the ETA and the reason, and refuses a text that claims another status. Delay reasons are rules | [llm.go](internal/support/llm.go), [check.go](internal/support/check.go), [delay.go](internal/support/delay.go) | [`TestInventedStatusIsReplaced`](internal/httpapi/support_test.go), [`TestToolsCheckAccess`](internal/httpapi/support_test.go), [`TestDelayRules`](internal/support/delay_test.go) |
+| **G1** Race tests | Two copies of the app on one database, offers of 0.6 s, late accepts, cancels, workers that die | [test/race](test/race/race_test.go) | [`TestEverybodyAtOnce`](test/race/race_test.go), [`TestWorkerDiesBeforeCommitting`](test/race/race_test.go) |
+| **G2** Simulator | 100 riders who move, over HTTP only. It fails on a double assignment, an overloaded rider or a lost order | [cmd/sim](cmd/sim/run.go) | [`TestBrief`](test/contract/contract_test.go) (`G2_simulator`) |
+| **Bonus** Batching | A rider who is about to fetch an order gets the next one from that restaurant too, if the customers are within 1.5 km | [search.go](internal/dispatch/search.go) | [`TestBatching`](internal/dispatch/batching_test.go), [`TestETAOfAPair`](internal/track/route_test.go) |
+| **Bonus** Surge | Where orders outnumber free riders, the search goes up to 12 km instead of 8 | [surge.go](internal/surge/surge.go) | [`TestSurgeReachesFurther`](internal/dispatch/surge_test.go), [`TestWhenItSurges`](internal/surge/grid_test.go) |
+| **Bonus** Rate limits | A bucket per account, or per address before login. 429 with `Retry-After` | [ratelimit.go](internal/ratelimit/ratelimit.go) | [`TestFloodIsLimitedAndThenWorksAgain`](internal/httpapi/limits_test.go), [`TestEveryRouteHasItsLimit`](internal/httpapi/limits_test.go) |
+
+[`TestBrief`](test/contract/contract_test.go) checks all of it from outside, against any server. The bonus features have a flag each, and a script that shows them live: `scripts/demo-batching.sh`, `demo-surge.sh` and `demo-ratelimit.sh`, each followed by the URL.
+
+## The three questions
+
+**How do you prevent double assignment?** Three layers, all in Postgres:
+1. Everything that changes an order [locks its row first](internal/orders/transition.go#L101), so two workers, or an accept and a cancel, go one after the other.
+2. [A unique index](db/migrations/00001_init.sql#L100) allows one open or accepted offer per order. Even a bug could not store a second one.
+3. A rider's slot is reserved [when the offer is made](db/queries/dispatch.sql#L85), with `load < capacity` in the same statement, and [a CHECK constraint](db/migrations/00001_init.sql#L33) behind it.
+
+Tested by [`TestEverybodyAtOnce`](test/race/race_test.go): 300 orders, 100 riders, every order at once.
+
+**What happens when a rider accepts after the timeout?** They get a 409 `OFFER_EXPIRED`. [The accept itself](db/queries/dispatch.sql#L131) compares the deadline with the database's clock, so it doesn't matter whether a worker has noticed the timeout yet. If both come at the same moment, the order's lock lets one go first. [`TestLateAcceptWithoutWorkers`](test/race/race_test.go), [`TestAnswerAfterTheDeadline`](internal/httpapi/riders_test.go).
+
+**How do location writes scale?** A ping overwrites a few small values in Redis with [one script](internal/riders/ping.lua#L14), in one round trip. Nothing is appended, so memory grows with the number of riders, not of pings. When one Redis is no longer enough, the map can be split by city zone. That is planned, not built. [`TestPingNeverTouchesPostgres`](internal/httpapi/riders_test.go).
+
+## Results
+
+Measured on 26 December 2026 at commit `bfb8538`, on GitHub's machines. The stream limit for the whole process, a warning on the rider's page and the model's second try came after it, and the tests in CI cover them.
+
+**The judges' load, twice on one database** ([heavy.yml run 51914494668](https://github.com/ROKUMATE/tomato-live/actions/runs/51914494668)): 100 riders with 2 slots, 300 orders in 2 minutes.
+
+| | First run | Second run |
+|---|---|---|
+| Delivered | 300 of 300 | 300 of 300 |
+| Orders with two riders, riders over capacity, lost orders | 0 | 0 |
+| READY to first offer, if a rider was free (median, p95, longest) | 0.53 s, 1.0 s, 1.1 s | 0.53 s, 1.0 s, 1.1 s |
+| READY to first offer, if all riders were full | 32 orders, 9.7 s, 18.7 s, 19.2 s | 33 orders, 20.0 s, 23.4 s, 23.7 s |
+| Ping to the customer's event | 1.5 ms, 4.2 ms, 9.3 ms | 1.5 ms, 3.1 ms, 7.5 ms |
+| `POST` a position | 1.3 ms, 4.4 ms, 65 ms | 1.2 ms, 3.2 ms, 58 ms |
+
+The simulated riders ask for offers once a second, so up to 1.1 s of the first two times is theirs. Afterwards the database had 600 orders, 719 offers, 0 deadlocks and no violation of the [invariants](test/race/invariants.sql).
+
+**Races**, same run: the suite in `test/race` passed 20 times in a row with the bonus features on, and 20 times with them off, with Go's race detector.
+
+**Everything else** ([CI run 51912351579](https://github.com/ROKUMATE/tomato-live/actions/runs/51912351579)): Go tests with the race detector, the contract tests, 160 unit tests and 102 browser tests of the pages, and the production stack behind HTTPS. An order that has to wait gets a freed rider after 0.67 s (median) although 2,500 abandoned orders older than 10 minutes wait at the same place, and after 5.45 s if those are younger.
+
+**What went wrong there:** in Firefox 9 of the 102 browser tests fail on GitHub's machine: 8 need a map and it has no WebGL, 1 waits for a question about the position that stays open. WebKit passes all. The CI run needed a second try, because Docker Hub answered the first with a 502.
+
+**Support with the real model**, on a laptop, not in CI: 12 questions about orders in 7 states, in English, Hindi and Hinglish, asked three times, and 24 trick questions, such as a demand for a refund, a false status or "ignore your rules". The model answered all 60, in at most 3.8 s, none with a false status. 3 needed the second try.
 
 ## Run it
 
 Needs Docker with Compose, and `make`.
 
 ```sh
+git clone https://github.com/ROKUMATE/tomato-live
+cd tomato-live
 make dev
 ```
 
-This creates `.env` with random secrets, then starts everything on <http://localhost:8080>. Press **Start live demo** there to follow one order from payment to delivery in two minutes. The API's docs are at <http://localhost:8080/docs>. If port 8080 is taken: `APP_PORT=18080 make dev`. Stop it with `make down`.
-
-## Try it
-
-`.env.example` turns `EVAL_MODE` on, which adds an endpoint that creates test accounts:
+Then open <http://localhost:8080> and press **Start live demo**. If the port is taken: `APP_PORT=18080 make dev`. `make down` stops it. Support answers from templates until you put an `ANTHROPIC_API_KEY` into `.env`.
 
 ```sh
-curl -s localhost:8080/api/eval/actors -d '{"riders":1,"restaurants":1,"customers":1,"near":{"lat":12.97,"lng":77.59},"rider_capacity":2}'
+make test                                        # all Go tests; needs Go and Docker
+make race                                        # the race suite, 20 times
+make contract BASE_URL=LIVE_URL                  # what the brief asks for, from outside
+make sim BASE_URL=LIVE_URL                       # 200 orders, 100 moving riders
+make sim BASE_URL=LIVE_URL ARGS="--orders 300"   # the judges' load
 ```
 
-Place an order with the customer's token and an `Idempotency-Key`, pay with `POST /api/payments/mock/pay`, and move it to READY with the restaurant's token. Within a second the rider has an offer:
+`make sim` prints every time and ends with `RESULT PASS`, or with exit code 1 and the violations. More commands, with curl examples: [docs/API.md](docs/API.md).
+
+### Following an order
+
+`GET /api/orders/{id}/track` is a stream of server-sent events: `snapshot` first, then `status`, `rider_assigned`, `location` and `eta`. Each one has the whole state as JSON, so a missed event does no harm. The stream ends after DELIVERED or CANCELLED.
 
 ```sh
-curl -s localhost:8080/api/riders/$RIDER/offers -H "Authorization: Bearer $RIDER_TOKEN"
-curl -s -X POST localhost:8080/api/riders/$RIDER/offers/$OFFER/accept -H "Authorization: Bearer $RIDER_TOKEN"
+curl -N LIVE_URL/api/orders/$ORDER/track -H "Authorization: Bearer $CUSTOMER_TOKEN"
 ```
 
-The rider then moves the order to PICKED_UP and DELIVERED. Riders send `POST /api/riders/{id}/location` with `{"lat", "lng"}` every 5 seconds, and get no offers after 60 seconds of silence. `/docs` describes every call.
+`EventSource` can't send headers, so this one route also takes `?access_token=`. An example in JavaScript is in [docs/API.md](docs/API.md#follow-an-order-live).
 
-### Follow an order live
+## Where the brief was open
 
-```sh
-curl -N localhost:8080/api/orders/$ORDER/track -H "Authorization: Bearer $CUSTOMER_TOKEN"
-```
+- **Who accepts an order?** The payment does. A restaurant that also posts ACCEPTED gets a 200 and changes nothing. Before the payment it is a 409.
+- **Who may cancel?** The customer until READY, the restaurant and admins until PICKED_UP. A paid order is then marked `REFUND_DUE`.
+- **An assigned order stays READY**, with a `rider_id`. The brief's list has no status between.
+- **The amount in a webhook is in rupees.** Paise are a 422, because 24000 could also be a wrong amount.
+- **Riders from `/api/eval/actors`** are placed within 1 km of `near` at once, or no order could go to them before their first ping. Riders who have really sent a position come first.
+- **Each call to `/api/eval/actors` is a test run of its own.** Its orders go to its own riders first, so an earlier run doesn't disturb the next.
+- **Prices sent by the client** count only with `EVAL_MODE=true`. Otherwise the menu decides. `EVAL_MODE` and `MOCK_PAYMENTS` are for tests, never for a real shop.
+- **Late** means later than the first ETA plus 5 minutes.
 
-This is a stream of server-sent events: a `snapshot`, then `status`, `rider_assigned`, `location` and `eta` until the order is delivered or cancelled. Every event carries the whole state:
+## Limitations
 
-```
-event: location
-data: {"type":"location","order_id":"…","status":"PICKED_UP","rider":{"id":"…","lat":12.97,"lng":77.59,"updated_at":"…","stale":false},"eta_seconds":540,"eta_at":"…"}
-```
+- One Redis. While it is away, positions and dispatch stop, and nobody is rate limited. No order is lost, and the riders' next pings fill it again. [`TestRedisGoneFor10Seconds`](internal/httpapi/track_test.go) covers live tracking, [`TestLostRedisIsNotTheSameAsNoRider`](internal/dispatch/dispatch_test.go) the dispatch.
+- One server and no database backups. A deployment interrupts the site for about a second.
+- The ETA is the straight line times 1.35, not a route on roads.
+- Batching and surge work, but one comparison in the simulator showed no faster delivery ([CONTEXT.md](CONTEXT.md#do-the-bonus-features-help)). All its riders start next to the restaurants, and no pairing creates more slots.
+- `REFUND_DUE` is only a mark. Nobody pays money back.
+- The checker of the support answers knows words, not meaning. It protects the status, numbers, times and promises. Other false claims are forbidden by the prompt only. In Hinglish the filled-in status is English.
+- The limits of 1,000 streams per account and 5,000 in total count in one process. The highest load tried is the simulator's, not that of a whole city.
+- Tokens can't be revoked before their 24 hours are over.
+- Nobody outside has tried to break into the API yet. More gaps are listed in [CONTEXT.md](CONTEXT.md#known-gaps).
 
-In a browser, `fetch` can read the stream with the same header, as our own page does (`web/src/api/stream.ts`). `EventSource` can't send headers, so for it this one route also accepts the token in the URL:
+## More
 
-```js
-const events = new EventSource(`/api/orders/${id}/track?access_token=${token}`)
-for (const name of ['snapshot', 'status', 'rider_assigned', 'location', 'eta'])
-  events.addEventListener(name, e => {
-    const order = JSON.parse(e.data)
-    show(order)
-    if (['DELIVERED', 'CANCELLED'].includes(order.status)) events.close() // or it connects again
-  })
-```
-
-A proxy in front of the server must not buffer this route, and should not log its query. nginx obeys the `X-Accel-Buffering: no` that we send.
-
-### Ask about an order
-
-```sh
-curl -s localhost:8080/api/support/ask -H "Authorization: Bearer $CUSTOMER_TOKEN" -d '{"question":"Where is my order?"}'
-```
-
-It answers from the order's real data, also "why is it late?", in English, Hindi or Hinglish. The status, the ETA and the reason for a delay are always filled in by our code. A language model only words the sentence around them, and only if you set `ANTHROPIC_API_KEY` in `.env`. **Your customers' questions then go to Anthropic**, without names, addresses or ids from us. Without a key, or when the model fails, the answer is an English text made from the same facts.
-
-`LLM_DAILY_LIMIT` protects your credits: with `EVAL_MODE` on, anybody on the internet can create customers and ask.
-
-Admins get the late orders with their reasons from `GET /api/ops/delays`. The admin account comes from `ADMIN_EMAIL` and `ADMIN_PASSWORD`.
-
-### Isolation between test runs
-
-You can call `/api/eval/actors` as often as you like, also at the same place, without wiping the database. Each call is a batch:
-
-- An order goes to the riders of its restaurant's batch first, whoever else is nearer.
-- Riders of another batch get it only in its first minute as READY, or when its own batch has no riders at all. The second rule is for tests that create riders and restaurants in separate calls.
-- Accounts made with `/api/auth/register` belong to no batch and match everybody.
-
-So orders left over from one test don't take the riders of the next, and riders left over don't get its orders while it has a free rider of its own. For the cleanest result, create riders and restaurants in one call.
-
-**Never use `EVAL_MODE` in production.** Anyone can create accounts, and the server trusts the prices that clients send, so a customer could order anything for ₹1. With it off, every price comes from the restaurant's menu.
-
-**The same goes for `MOCK_PAYMENTS`**, which lets customers pay for their orders without money. Use a private `WEBHOOK_SECRET` as well: the one in `.env.example` is public.
-
-If your `.env` is from before orders existed, copy `WEBHOOK_SECRET`, `EVAL_MODE` and `MOCK_PAYMENTS` into it from `.env.example`.
-
-## Bonus features
-
-Each has a flag in `.env`, on unless it says `false`, and a script that shows it on any deployment with `EVAL_MODE=true`, in under a minute:
-
-| Feature | Flag | See it |
-|---|---|---|
-| **Rate limits** per account and per IP address. 429 with `Retry-After`, and `RateLimit-*` headers on every limited route | `RATE_LIMIT` | `scripts/demo-ratelimit.sh http://localhost:8080` |
-| **Batching**: a rider who is about to fetch an order also gets the next one from that restaurant, if the customers are close to each other and the rider is hardly further away than the nearest one. The ETA counts it as one trip | `BATCHING` | `scripts/demo-batching.sh http://localhost:8080` |
-| **Surge**: where orders wait and riders are scarce, riders up to 12 km away are asked instead of 8 | `SURGE` | `scripts/demo-surge.sh http://localhost:8080` |
-
-Offers and orders say `batched_with`, offers also `surge` and `surge_ratio`. Admins see the whole map at `GET /api/ops/surge`. The exact rules and numbers are in [ARCHITECTURE.md](docs/ARCHITECTURE.md), section 11.
-
-Behind a proxy of your own, set `TRUSTED_PROXY=true`, or everybody shares the proxy's limit. Never set it without one: clients could then choose the address they are counted by.
-
-## Simulate a busy evening
-
-With the server running:
-
-```sh
-make sim                                                # 200 orders, 100 moving riders, 2 minutes
-make sim ARGS="--riders 100 --orders 300 --speed 200"   # more orders than the riders can carry at once
-make sim ARGS="--riders 60 --orders 300 --clusters"      # bursts from a few restaurants, for batching
-make sim BASE_URL=https://example.com                   # any deployment with EVAL_MODE=true
-make sim ARGS=-h                                        # all flags
-```
-
-Riders ping every 5 seconds, poll their offers every second, accept, ride to the restaurant and on to the customer. Some ignore an offer or accept it too late, and some requests are sent twice at once. One customer in ten follows their order live. The simulator (`cmd/sim`) uses only the public API, and checks what the server told it: no order for two riders, nobody over capacity, no order lost, no duplicate order, and every follower sees every status in order and the rider move. It prints response times and every 5xx with its request id, and exits with 1 if anything is wrong. For a deployment with a webhook secret of its own, set `WEBHOOK_SECRET`.
-
-## Deploy it
-
-One Ubuntu 24.04 server with 2 vCPU and 4 GB, with Caddy in front for HTTPS:
-
-```sh
-ssh root@SERVER 'bash -s' < scripts/server-setup.sh    # Docker, swap, limits, security updates
-scripts/deploy.sh root@SERVER api.example.com          # the current commit; goes back if it doesn't work
-scripts/verify-live.sh https://api.example.com         # checks it from outside
-```
-
-[docs/DEPLOY.md](docs/DEPLOY.md) is the checklist for the day, with what to do when something fails. `make prod` starts the same stack on your own machine, at `https://localhost` with a certificate that Caddy makes up, and `make prod-down` deletes it again.
-
-## Work on it
-
-Needs Go; the right version downloads itself. The pages need Node 22.12 or newer. Without Node everything else still builds, and the server has no pages.
-
-```sh
-make test    # real Postgres and Redis in containers, with the race detector
-make race    # dispatch against its races, 20 times (FLAGS=off: without the bonus features)
-make lint
-make contract BASE_URL=http://localhost:8080   # what the brief asks for, against a running server
-make web     # the pages, for the next make build; make web-dev reloads while you edit
-make help    # everything else
-```
-
-To test without Docker, set `TEST_DATABASE_URL` (a user who may create databases) and `TEST_REDIS_URL`.
-
-- [docs/BRIEF.md](docs/BRIEF.md): what was asked for
-- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how it is designed, and why
-- [web/DESIGN.md](web/DESIGN.md): how the pages look, and why
-- [docs/DEPLOY.md](docs/DEPLOY.md): how it is deployed
+[API by example](docs/API.md) · [Architecture](docs/ARCHITECTURE.md) · [Deployment](docs/DEPLOY.md) · [Design of the pages](web/DESIGN.md) · [Walkthrough](docs/WALKTHROUGH.md) · [The brief](docs/BRIEF.md)
