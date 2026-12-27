@@ -105,7 +105,7 @@ ssh $SERVER 'sudo reboot'; sleep 90; curl https://$SITE/readyz
 
 ### 9. Before the judges come
 
-- [ ] Put the URL into the documents and commit, `sed -i '' "s|LIVE_URL|https://$SITE|g" README.md` (on Linux without the `''`), and delete the comment about it in the README. Then step 5 once more, so that the server runs the commit that you hand in.
+- [ ] The URL in the README is the one of this server. If you change it, commit, and do step 5 once more, so that the server runs the commit that you hand in.
 - [ ] Delete the data of your tests: `scripts/reset-data.sh $SERVER`, and type the hostname. **There is no backup.**
 - [ ] `curl https://$SITE/healthz` shows the commit that you hand in: `git rev-parse HEAD`
 - [ ] `https://$SITE/docs` opens in a browser, without a warning about the certificate.

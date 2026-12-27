@@ -4,7 +4,7 @@ Living state. Rewrite it at the end of every step; don't append.
 
 ## Current state
 
-Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons), 7 (deployment) and 8 (rate limits, batching, surge) are merged. Step 9 (all pages, their design in `web/DESIGN.md`, and the API for them) is merged too. Step 10, a review without new features, is merged. Step 11 is merged: a limit of streams for the whole process, a warning for riders who come by a link, support tried with a real key, and the documents for the judges (README, `docs/API.md`). Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. Step 12, on branch `step-12-live`, is deployment day. **Nothing is deployed yet.**
+Steps 1 (foundation), 2 (orders, payments, eval actors), 3 (rider locations, dispatch), 4 (two queue fixes, simulator), 5 (live tracking, ETA), 6 (support, delay reasons), 7 (deployment) and 8 (rate limits, batching, surge) are merged. Step 9 (all pages, their design in `web/DESIGN.md`, and the API for them) is merged too. Step 10, a review without new features, is merged. Step 11 is merged: a limit of streams for the whole process, a warning for riders who come by a link, support tried with a real key, and the documents for the judges (README, `docs/API.md`). Every mandatory requirement of the brief is there, and three bonus features, each with a flag that is on by default. Step 12 was deployment day: **the site is live** (below), and `main` runs there.
 
 Working:
 - Accounts, 24h JWTs and the guards in `internal/auth`. Error envelope, health checks, `/docs`, graceful shutdown.
@@ -29,16 +29,15 @@ Working:
 - **Browser tests** (`web/e2e`): `states.ts` (tracking) and `pages.ts` (rider, restaurant, ops, demo) are the tables of all states with the canvas's data, used for the checks and for the pictures in `web/screenshots`. `tracking.spec.ts`, `home.spec.ts` and `demo.spec.ts` need a real server. Chromium in CI, Firefox and WebKit in `browsers.yml`.
 - CI: the pages (types up to date, lint, unit tests, build, Playwright with stubbed tiles), lint, shellcheck, sqlc check, tests with `-race`, the race suite 3 times with the flags on and off (20 times and the big simulation: `heavy.yml`, by hand), build, `make dev`, a short simulation, `make contract`, the demos, and the production stack with `make contract` through Caddy.
 
-## Only a real server can prove
+## The live server
 
-Everything else about the deployment was tried on a laptop. Still open until the day:
+`https://64.227.169.220.sslip.io`, since 27 December 2026: DigitalOcean, Bangalore, Ubuntu 24.04, 2 vCPU, 4 GB, 77 GB of disk. It has to stay up until 31 January 2027. What only a real server could prove:
 
-- **The public certificate.** Here Caddy signs its own. Let's Encrypt needs a real name and an open port 80.
-- **The firewall of the cloud provider.** Here only Docker's own rules were tested: ports 5432, 6379 and 8080 are closed from another machine.
-- **A reboot.** Restarting the stand-in container starts systemd, Docker and the stack again, but no kernel.
-- **Swap.** `swapon` is a stub in the stand-in, because swap belongs to the kernel of the machine around it.
-- **Speed on 2 vCPU and 4 GB**, also while a release is being built next to the running one. The limits in `docker-compose.prod.yml` are calculated, not measured. The laptop has 10 cores.
-- **The language model on the server.** It was tried with a real key on a laptop only (26 December 2026), not by any test in CI.
+- **The certificate** came from Let's Encrypt at the first try and is valid until 27 March 2027. Caddy renews it.
+- **The firewall**: 5432, 6379 and 8080 are closed from outside.
+- **A reboot**: ready again after 18 s, with the same commit and all data. Swap is active.
+- **Speed**: all 10 checks of `verify-live.sh` passed. The numbers are in the README. The app used 49 MB at most, Postgres 185 MB, Redis 8 MB, Caddy 60 MB, and swap stayed empty. Building a release next to the running one was not measured.
+- **The language model**: 6 questions in English, Hindi and Hinglish, all answered by it, all with the right status. One Hinglish answer put the ETA into the wrong sentence: "In about 22 minutes Rider ke baare mein jaankari abhi tak confirm nahi hui hai".
 
 ## Decisions
 
@@ -56,7 +55,7 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **At most 5,000 live streams in one process** (`MAX_STREAMS`, the user's number), counted in the tracking hub, so that it holds with `RATE_LIMIT=false` too. `TestAtMostMaxStreams`.
 - **The model gets one second try** when the check refuses its text. With the real model about one answer in ten broke a rule by chance, also for plain questions. The checker is the same for both. `TestModelTriesOnceMore`.
 - **The prompt shows how to decline without naming what was asked for.** The checker throws "I can't give refunds" away as well, so before that every demand for a refund ended in a template.
-- **The README's numbers belong to one commit** (`bfb8538`) and two runs. Whoever changes dispatch and quotes new ones changes all of them together.
+- **The README's numbers belong to one commit** (`a160774`), one run on the live server and three on GitHub. The live server had the same files under the id `a834320`: afterwards one line was removed from all commit messages, which gave every commit a new id. Whoever changes dispatch and quotes new ones changes all of them together.
 - **The notes for presenting are not in the repo** (the user's choice), only on the user's laptop. The history still has them.
 - **Firefox and WebKit have a workflow of their own**, `browsers.yml`, so that `heavy.yml` is red only when dispatch is.
 - **A rider's page opened by the demo never asks for the browser's position.** It hears the demo's through a `BroadcastChannel`.
@@ -177,7 +176,7 @@ Everything else about the deployment was tried on a laptop. Still open until the
 - **The rider, board and ops pages poll** (every 1s, every 5s, and every 2 to 10s); only tracking and the demo's customer have a stream.
 - **Nobody has attacked the API on purpose yet.** Step 10 planned it, and the safety filter of the model stopped the subagent before it reported anything. The rules it was to try have tests of their own (`TestOrdersOfOthersAre403`, `TestWebhookRejects`, `TestViewerMayOnlyRead`, `TestNoTokenInTheLogs`, `support/check_test.go`, `limits_test.go`), but those were written by whoever wrote the code. The git history was searched for secrets, and there are none.
 - **A client that knows the brief alone still gets a 400 or 422** for: an amount in paise or none, a float sum like 299.96999999999997, a timestamp in milliseconds, no `Idempotency-Key`, `/api/eval/actors` without `near`, and a registration without a name or role. Each could hide a real mistake.
-- **Not tried:** a real phone, a screen reader, and the maps in Firefox. In `browsers.yml` WebKit passes everything, and Firefox 93 of 102: GitHub's machine gives it no WebGL ("AllowWebgl2:false"), so the 8 tests that need a map fail and the pages show their list instead. The ninth (`rider no-position`) waits for the browser to refuse a position, and headless Firefox leaves the question open. Playwright's Firefox doesn't start on macOS 27.3.
+- **Not tried:** a real phone, a screen reader, and the maps in Firefox. In `browsers.yml` WebKit passes everything, and Firefox 94 of 103: GitHub's machine gives it no WebGL ("AllowWebgl2:false"), so the 8 tests that need a map fail and the pages show their list instead. The ninth (`rider no-position`) waits for the browser to refuse a position, and headless Firefox leaves the question open. Playwright's Firefox doesn't start on macOS 27.3.
 - **On some of GitHub's machines their own `outbound-proxy` holds 127.0.0.2:443** (3 of 12 looked at; actions/runner-images#15496). `scripts/ci-ports.sh` then publishes Caddy on 127.0.0.1 only. Anybody else on ports 80 or 443 fails the job `production`, with their name.
 - **A tracking page that is opened late has no trail**, on purpose.
 - **Two traces of registered people reach a viewer**, neither with a name: `batched_with` can hold the id of an order the viewer can't see, and a test rider's `load` counts every order they carry.
@@ -202,5 +201,6 @@ Three pairs were planned. The first try ran six stacks at once, overloaded Docke
 
 ## What's next
 
-1. **Deployment day**: `docs/DEPLOY.md`. The GitHub repository is still private, and the brief wants it public. The home page links to it too. Replace `LIVE_URL` in `README.md`.
-2. **An attack by somebody who didn't write the code**, see "Known gaps". For the user to decide how.
+1. **Until 31 January**: keep the server, its address and the key of the model alive. The name contains the address, so a new server would need a new link.
+2. **The case "nothing" in `TestEveryStepIsSent`** never looks at the stream, so it can't fail.
+3. **An attack by somebody who didn't write the code**, see "Known gaps". For the user to decide how.

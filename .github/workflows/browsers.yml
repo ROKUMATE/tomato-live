@@ -1,7 +1,7 @@
 # All of the pages' tests in the engines of Firefox and Safari. ci.yml has Chromium.
 # Started by hand:
 #   gh workflow run browsers.yml --ref BRANCH
-# Firefox fails 9 of the 102 here: the machine gives it no WebGL, so 8 tests find no
+# Firefox fails 9 of the 103 here: the machine gives it no WebGL, so 8 tests find no
 # map, and 1 waits for a question about the position that stays open.
 name: Browsers
 
