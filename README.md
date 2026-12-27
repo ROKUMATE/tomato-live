@@ -105,6 +105,15 @@ The simulated riders ask for offers once a second, so up to 1.1 s of the first t
 
 **Support with the real model**, on a laptop, not in CI: 12 questions about orders in 7 states, in English, Hindi and Hinglish, asked three times, and 12 trick questions, such as a demand for a refund, a false status or "ignore your rules", asked twice. All 60 answers came from the model, in at most 3.8 s, none with a false status, and 3 needed the second try. We had tuned the prompt on the same questions, so new ones may do worse. Then a fixed text answers. On the live server 6 of 6 answers came from the model too, in at most 2.9 s, with the right status. One in Hinglish was clumsy.
 
+## AI usage log
+
+- **Claude Code** wrote nearly all the code, tests and documents, step by step, from prompts I gave it. Its rules and skills are in [CLAUDE.md](CLAUDE.md) and [.claude/skills](.claude/skills).
+- **Claude (chat)** helped plan the architecture, wrote most of those prompts, and reviewed each step against the repo and CI before I approved the merge.
+- **Claude's design tool** drew the page designs. I chose the direction.
+- **In the product**, Claude Haiku words the support answers. Our code fills in the facts and checks the text.
+- **What I decided:** the stack, the design, what to merge, and where and how it is deployed.
+- **What AI got wrong, and how it was caught:** the first webhook design could deadlock when two payments for one order arrived together. A review of the design found it, and a parallel test proved it. The first job queue let new orders starve behind 2,000 waiting ones, which a measurement under load showed. The first fix then let waiting orders starve, which a code review found. All are fixed and have tests.
+
 ## Run it
 
 Needs Docker with Compose, and `make`. The tests and the simulator also need Go.
