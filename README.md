@@ -4,11 +4,9 @@ The backend of a food-delivery service. When food is ready, the nearest free rid
 
 | | |
 |---|---|
-| **Live** | LIVE_URL |
-| **Demo**: one order, seen by all four roles, two minutes | LIVE_URL/demo |
-| **API docs** | LIVE_URL/docs |
-
-<!-- On deployment day: replace LIVE_URL in this file, and make the repository public. -->
+| **Live** | https://64.227.169.220.sslip.io |
+| **Demo**: one order, seen by all four roles, two minutes | https://64.227.169.220.sslip.io/demo |
+| **API docs** | https://64.227.169.220.sslip.io/docs |
 
 For your tests: `EVAL_MODE` is on there, so `POST /api/eval/actors` creates accounts, and the webhook secret is the brief's `whsec_aiopen_r2_test`.
 
@@ -80,28 +78,30 @@ Tested by [`TestEverybodyAtOnce`](test/race/race_test.go): 300 orders, 100 rider
 
 ## Results
 
-Measured on 26 December 2026 at commit `bfb8538`, on GitHub's machines. The stream limit for the whole process, a warning on the rider's page and the model's second try came after it, with tests of their own.
+Measured on 27 December 2026 at commit `a160774`.
 
-**The judges' load, twice on one database** ([heavy.yml run 51914494668](https://github.com/ROKUMATE/tomato-live/actions/runs/51914494668)): 100 riders with 2 slots, 300 orders in 2 minutes. GitHub shows this run as failed, because of Firefox (below). Its jobs `sim`, `race (on)` and `race (off)` passed.
+**The judges' load**: 100 riders with 2 slots, 300 orders in 2 minutes. Once on the live server (DigitalOcean in Bangalore, 2 vCPU, 4 GB of memory), from a laptop over the internet. And twice on one database on GitHub's machines, without a network between ([heavy.yml run 52079721832](https://github.com/ROKUMATE/tomato-live/actions/runs/52079721832)).
 
-| | First run | Second run |
-|---|---|---|
-| Delivered | 300 of 300 | 300 of 300 |
-| Orders with two riders, riders over capacity, lost orders | 0 | 0 |
-| READY to first offer, if a rider was free (median, p95, longest) | 0.53 s, 1.0 s, 1.1 s | 0.53 s, 1.0 s, 1.1 s |
-| READY to first offer, if all riders were full | 32 orders, 9.7 s, 18.7 s, 19.2 s | 33 orders, 20.0 s, 23.4 s, 23.7 s |
-| Ping to the customer's event | 1.5 ms, 4.2 ms, 9.3 ms | 1.5 ms, 3.1 ms, 7.5 ms |
-| `POST` a position | 1.3 ms, 4.4 ms, 65 ms | 1.2 ms, 3.2 ms, 58 ms |
+| | Live server | GitHub, first run | GitHub, second run |
+|---|---|---|---|
+| Delivered | 300 of 300 | 300 of 300 | 300 of 300 |
+| Orders with two riders, riders over capacity, lost orders | 0 | 0 | 0 |
+| READY to first offer, if a rider was free (median, p95, longest) | 0.59 s, 1.1 s, 1.2 s | 0.54 s, 1.0 s, 1.1 s | 0.56 s, 1.0 s, 1.1 s |
+| READY to first offer, if all riders were full | 26 orders, 12.9 s, 15.1 s, 15.8 s | 36 orders, 19.3 s, 24.2 s, 24.9 s | 40 orders, 19.8 s, 24.2 s, 25.2 s |
+| Ping to the customer's event | 33 ms, 91 ms, 209 ms | 1.0 ms, 2.0 ms, 3.3 ms | 1.0 ms, 2.5 ms, 5.9 ms |
+| `POST` a position | 32 ms, 102 ms, 546 ms | 0.9 ms, 1.9 ms, 46 ms | 1.0 ms, 3.0 ms, 27 ms |
 
-The simulated riders ask for offers once a second, so up to 1.1 s of the first two times is theirs. Afterwards the database had 600 orders, 719 offers, 0 deadlocks and no violation of the [invariants](test/race/invariants.sql).
+The simulated riders ask for offers once a second, so up to 1.1 s of the first two times is theirs. On GitHub the database had 600 orders, 692 offers, 0 deadlocks and no violation of the [invariants](test/race/invariants.sql) afterwards.
 
-**Races**, same run: the suite in `test/race` passed 20 times in a row with the bonus features on, and 20 times with them off (without the two tests about batching), with Go's race detector.
+**The live server had room left.** During the simulator its two CPUs were 32% busy on average and 50% at most, and 3 of its 3.8 GB of memory stayed available. The other checks of [verify-live.sh](scripts/verify-live.sh) passed too: the contract tests, the three bonus features, 300 open streams for a minute, and closed ports. After a restart of the whole server the site was back in 18 s, with all its data.
 
-**Everything else** ([CI run 51912351579](https://github.com/ROKUMATE/tomato-live/actions/runs/51912351579)): Go tests with the race detector, the contract tests, 160 unit tests and 102 browser tests of the pages, and the production stack behind HTTPS. An order that has to wait gets a freed rider after 0.67 s (median) although 2,500 abandoned orders older than 10 minutes wait at the same place, and after 5.45 s if those are younger.
+**Races**, same run on GitHub: the suite in `test/race` passed 20 times in a row with the bonus features on, and 20 times with them off (without the two tests about batching), with Go's race detector.
 
-**What went wrong there:** in Firefox 9 of the 102 browser tests fail on GitHub's machine: 8 need a map and it has no WebGL, 1 waits for a question about the position that stays open. WebKit passes all. Both now have a workflow of their own, [browsers.yml](.github/workflows/browsers.yml), started by hand. The CI run needed a second try, because Docker Hub answered the first with a 502.
+**Everything else** ([CI run 52079633527](https://github.com/ROKUMATE/tomato-live/actions/runs/52079633527)): Go tests with the race detector, the contract tests, 165 unit tests and 103 browser tests of the pages, and the production stack behind HTTPS. An order that has to wait gets a freed rider after 0.63 s (median) although 2,500 abandoned orders older than 10 minutes wait at the same place, and after 4.15 s if those are younger.
 
-**Support with the real model**, on a laptop, not in CI: 12 questions about orders in 7 states, in English, Hindi and Hinglish, asked three times, and 12 trick questions, such as a demand for a refund, a false status or "ignore your rules", asked twice. All 60 answers came from the model, in at most 3.8 s, none with a false status, and 3 needed the second try. We had tuned the prompt on the same questions, so new ones may do worse. Then a fixed text answers.
+**What fails:** in Firefox 9 of the 103 browser tests ([browsers.yml run 52080745027](https://github.com/ROKUMATE/tomato-live/actions/runs/52080745027), started by hand). 8 need a map, and GitHub's machine gives Firefox no WebGL. 1 waits for a question about the position that stays open. WebKit passes all, Chromium too. One Go test about live tracking also failed once in CI: it looked for the end of a stream too early. The test is corrected, the product was right.
+
+**Support with the real model**, on a laptop, not in CI: 12 questions about orders in 7 states, in English, Hindi and Hinglish, asked three times, and 12 trick questions, such as a demand for a refund, a false status or "ignore your rules", asked twice. All 60 answers came from the model, in at most 3.8 s, none with a false status, and 3 needed the second try. We had tuned the prompt on the same questions, so new ones may do worse. Then a fixed text answers. On the live server 6 of 6 answers came from the model too, in at most 2.9 s, with the right status. One in Hinglish was clumsy.
 
 ## Run it
 
@@ -118,9 +118,9 @@ Then open <http://localhost:8080> and press **Start live demo**. If the port is 
 ```sh
 make test                                        # all Go tests
 make race                                        # the race suite, 20 times
-make contract BASE_URL=LIVE_URL                  # what the brief asks for, from outside
-make sim BASE_URL=LIVE_URL                       # 200 orders, 100 moving riders
-make sim BASE_URL=LIVE_URL ARGS="--orders 300"   # the judges' load
+make contract BASE_URL=https://64.227.169.220.sslip.io                  # what the brief asks for, from outside
+make sim BASE_URL=https://64.227.169.220.sslip.io                       # 200 orders, 100 moving riders
+make sim BASE_URL=https://64.227.169.220.sslip.io ARGS="--orders 300"   # the judges' load
 ```
 
 `make sim` prints every time and ends with `RESULT PASS`, or with exit code 1 and the violations. More commands, with curl examples: [docs/API.md](docs/API.md).
@@ -130,7 +130,7 @@ make sim BASE_URL=LIVE_URL ARGS="--orders 300"   # the judges' load
 `GET /api/orders/{id}/track` is a stream of server-sent events: `snapshot` first, then `status`, `rider_assigned`, `location` and `eta`. Each one has the whole state as JSON, so a missed event does no harm. The stream ends after DELIVERED or CANCELLED.
 
 ```sh
-curl -N LIVE_URL/api/orders/$ORDER/track -H "Authorization: Bearer $CUSTOMER_TOKEN"
+curl -N https://64.227.169.220.sslip.io/api/orders/$ORDER/track -H "Authorization: Bearer $CUSTOMER_TOKEN"
 ```
 
 `EventSource` can't send headers, so this one route also takes `?access_token=`. An example in JavaScript is in [docs/API.md](docs/API.md#follow-an-order-live).
@@ -150,7 +150,7 @@ curl -N LIVE_URL/api/orders/$ORDER/track -H "Authorization: Bearer $CUSTOMER_TOK
 ## Limitations
 
 - One Redis. While it is away, positions and dispatch stop, and nobody is rate limited. No order is lost, and the riders' next pings fill it again. [`TestRedisGoneFor10Seconds`](internal/httpapi/track_test.go) covers live tracking, [`TestLostRedisIsNotTheSameAsNoRider`](internal/dispatch/dispatch_test.go) the dispatch.
-- One server and no database backups. A deployment interrupts the site for about a second, measured on a stand-in for the server.
+- One server and no database backups. A deployment interrupts the site for a moment.
 - The ETA is the straight line times 1.35, not a route on roads.
 - Batching and surge work, but don't expect faster delivery. In the one comparison we ran, it was slower with them on: 157 s against 142 s (median, [CONTEXT.md](CONTEXT.md#do-the-bonus-features-help)). One pair of runs can't tell that from chance.
 - `REFUND_DUE` is only a mark. Nobody pays money back.
