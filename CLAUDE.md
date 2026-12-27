@@ -5,7 +5,7 @@ Backend for a food-delivery dispatcher, in Go. One binary; Postgres holds the tr
 ## Where truth lives
 
 1. `docs/BRIEF.md`: the organiser's text. Wins every conflict. Never edit it.
-2. `docs/ARCHITECTURE.md`: our design. Change a decision only for a concrete reason, recorded in `CONTEXT.md`.
+2. `ARCHITECTURE.md`: our design. Change a decision only for a concrete reason, recorded in `CONTEXT.md`.
 3. `CONTEXT.md`: current state, decisions, gaps, what's next. Read it at the start of every session.
 
 ## Commands
