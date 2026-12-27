@@ -8,7 +8,7 @@ The backend of a food-delivery service. When food is ready, the nearest free rid
 | **Demo**: one order, seen by all four roles, two minutes | https://64.227.169.220.sslip.io/demo |
 | **API docs** | https://64.227.169.220.sslip.io/docs |
 
-For your tests: `EVAL_MODE` is on there, so `POST /api/eval/actors` creates accounts, and the webhook secret is the brief's `whsec_aiopen_r2_test`.
+**Test logins:** you need none for the demo, it makes its own accounts. For the API, `POST /api/eval/actors` gives you customers, restaurants and riders with their tokens (`EVAL_MODE` is on there), and [docs/API.md](docs/API.md) shows an order from start to finish with them. The webhook secret is the brief's `whsec_aiopen_r2_test`.
 
 ![The demo: customer, restaurant, rider and ops next to each other](web/screenshots/demo-on-the-way-1440.webp)
 
@@ -42,9 +42,11 @@ flowchart TB
   H -->|pings, limits| RE[(Redis 7<br>positions, counters, pub/sub)]
 ```
 
-An HTTP request never dispatches. It moves the order to READY and writes a job in the same transaction, and a worker does the rest. Postgres holds everything that must not be lost. Redis has no orders: only positions, which the next pings bring back, and counters. The whole design is in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+An HTTP request never dispatches. It moves the order to READY and writes a job in the same transaction, and a worker does the rest. Postgres holds everything that must not be lost. Redis has no orders: only positions, which the next pings bring back, and counters. The whole design is in [ARCHITECTURE.md](ARCHITECTURE.md).
 
-## What the brief asks for
+## Feature status
+
+Everything the brief asks for is done, with both extras and all three bonus features, and runs on the live server.
 
 | | How it works | Code | Test |
 |---|---|---|---|
@@ -113,7 +115,7 @@ cd tomato-live
 make dev
 ```
 
-Then open <http://localhost:8080> and press **Start live demo**. If the port is taken: `APP_PORT=18080 make dev`. `make down` stops it. Support answers from templates until you put an `ANTHROPIC_API_KEY` into `.env` and run `make dev` again.
+The first run copies [.env.example](.env.example) to `.env`, which explains every setting. Then open <http://localhost:8080> and press **Start live demo**. If the port is taken: `APP_PORT=18080 make dev`. `make down` stops it. Support answers from templates until you put an `ANTHROPIC_API_KEY` into `.env` and run `make dev` again.
 
 ```sh
 make test                                        # all Go tests
@@ -161,4 +163,4 @@ curl -N https://64.227.169.220.sslip.io/api/orders/$ORDER/track -H "Authorizatio
 
 ## More
 
-[API by example](docs/API.md) · [Architecture](docs/ARCHITECTURE.md) · [Deployment](docs/DEPLOY.md) · [Design of the pages](web/DESIGN.md) · [The brief](docs/BRIEF.md)
+[API by example](docs/API.md) · [Architecture](ARCHITECTURE.md) · [Deployment](docs/DEPLOY.md) · [Design of the pages](web/DESIGN.md) · [The brief](docs/BRIEF.md)

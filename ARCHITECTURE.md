@@ -37,7 +37,7 @@ One Go binary, clear modules. Postgres holds the truth. Redis holds only what ca
    jobs, events, payments            pub/sub: order:{id}, rider:{id}:loc
 ```
 
-### Why these choices
+### Trade-offs: why these choices
 
 | Decision | Chosen | Rejected | Reason |
 |---|---|---|---|
@@ -80,7 +80,7 @@ test/deploy               a container that stands in for the server, to try the 
 web/                      frontend, built into the binary with go:embed. src/ is the code, e2e/ the browser tests, dist/ the build (not in git)
 test/contract             black-box tests against BASE_URL
 test/race                 dispatch race tests
-docs/                     BRIEF.md, ARCHITECTURE.md, API.md (by example), DEPLOY.md
+docs/                     BRIEF.md, API.md (by example), DEPLOY.md
 CONTEXT.md                living state, decisions, what's next
 ```
 

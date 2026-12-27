@@ -108,7 +108,7 @@ Each has a flag in `.env`, on unless it says `false`, and a script that shows it
 | **Batching**: a rider who is about to fetch an order also gets the next one from that restaurant, if the customers are close to each other and the rider is hardly further away than the nearest one. The ETA counts it as one trip | `BATCHING` | `scripts/demo-batching.sh http://localhost:8080` |
 | **Surge**: where orders wait and riders are scarce, riders up to 12 km away are asked instead of 8 | `SURGE` | `scripts/demo-surge.sh http://localhost:8080` |
 
-Offers and orders say `batched_with`, offers also `surge` and `surge_ratio`. The exact rules and numbers are in [ARCHITECTURE.md](ARCHITECTURE.md#11-bonus-features), section 11.
+Offers and orders say `batched_with`, offers also `surge` and `surge_ratio`. The exact rules and numbers are in [ARCHITECTURE.md](../ARCHITECTURE.md#11-bonus-features), section 11.
 
 Behind a proxy of your own, set `TRUSTED_PROXY=true`, or everybody shares the proxy's limit. Never set it without one: clients could then choose the address they are counted by.
 
