@@ -174,6 +174,23 @@ func (f *follower) nextOf(kind string) payload {
 	return f.next(kind+" event", func(p payload) bool { return p.Type == kind })
 }
 
+// ends waits until the stream is over, as the handler does: the last event and the
+// end are two steps, and somebody fast sees the first without the second.
+func (f *follower) ends() bool {
+	timeout := time.After(soon)
+	for {
+		// Looked at before waiting: next may have used up the signal for both.
+		if _, finished := f.take(); finished {
+			return true
+		}
+		select {
+		case <-f.ready:
+		case <-timeout:
+			return false
+		}
+	}
+}
+
 // A rider at a steady pace, seen through real pings, ping.lua and the hub.
 func TestETAFallsSteadily(t *testing.T) {
 	t.Parallel()
@@ -549,7 +566,7 @@ func TestFinishedOrderHidesTheRider(t *testing.T) {
 		if delivered := status == orders.Delivered; (got.ETASeconds != nil) != delivered || (delivered && (*got.ETASeconds != 0 || got.ETAAt == nil)) {
 			t.Errorf("%s: the ETA is %v at %v", status, got.ETASeconds, got.ETAAt)
 		}
-		if _, finished := c.take(); !finished {
+		if !c.ends() {
 			t.Errorf("%s: the stream goes on", status)
 		}
 	}
