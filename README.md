@@ -107,11 +107,12 @@ The simulated riders ask for offers once a second, so up to 1.1 s of the first t
 
 ## AI usage log
 
-- **Claude Code** wrote nearly all the code, tests and documents, step by step, from prompts I gave it. Its rules and skills are in [CLAUDE.md](CLAUDE.md) and [.claude/skills](.claude/skills).
-- **Claude (chat)** helped plan the architecture, wrote most of those prompts, and reviewed each step against the repo and CI before I approved the merge.
+- **My part:** I directed the project, made the decisions, and I'm responsible for all of it. I chose the stack and the design, approved each merge, rented the server, and set up the firewall, the SSH access and the API key myself.
+- **Code:** I worked on it together with AI. Claude Code generated the code, tests and documents step by step from prompts. Between the steps I reviewed the code and verified the results before going on.
+- **Debugging and reviews:** I used Claude Code and Claude (chat) to find bugs, review each step and check it against CI. Claude Code's rules and skills are in [CLAUDE.md](CLAUDE.md) and [.claude/skills](.claude/skills).
+- **Claude (chat)** also helped plan the architecture and wrote most of the prompts.
 - **Claude's design tool** drew the page designs. I chose the direction.
 - **In the product**, Claude Haiku words the support answers. Our code fills in the facts and checks the text.
-- **What I decided:** the stack, the design, what to merge, and where and how it is deployed.
 - **What AI got wrong, and how it was caught:** the first webhook design could deadlock when two payments for one order arrived together. A review of the design found it, and a parallel test proved it. The first job queue let new orders starve behind 2,000 waiting ones, which a measurement under load showed. The first fix then let waiting orders starve, which a code review found. All are fixed and have tests.
 
 ## Run it
