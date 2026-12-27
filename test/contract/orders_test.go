@@ -11,6 +11,7 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -46,7 +47,13 @@ type order struct {
 	Total  json.Number `json:"total"`
 }
 
-func unique(prefix string) string { return fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano()) }
+var made atomic.Int64
+
+// unique is never the same twice. The clock alone is not enough: on macOS it moves in
+// microseconds, and two parallel tests once sent one event id for two orders.
+func unique(prefix string) string {
+	return fmt.Sprintf("%s-%d-%d", prefix, time.Now().UnixNano(), made.Add(1))
+}
 
 // newCity creates accounts somewhere on earth. Every city gets a place of its own,
 // or the riders of one test would be offered the orders that another left behind.
